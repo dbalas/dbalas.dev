@@ -587,16 +587,12 @@ function ring(g, x, y, r0, r1, dur, color, width) {
 }
 
 function makeRock(A) {
-  const sides = 6 + ((Math.random() * 3) | 0);
   return {
     r: A.edge + 0.08,
     theta: Math.random() * TAU,
     vr: -(0.12 + Math.random() * 0.12),
     w: 0.35 + Math.random() * 0.35,
-    size: 4.5 + Math.random() * 3,
-    spin: Math.random() * TAU,
-    spinRate: (Math.random() - 0.5) * 4,
-    shape: Array.from({ length: sides }, () => 0.68 + Math.random() * 0.5),
+    size: 8 + Math.random() * 3,
   };
 }
 
@@ -647,11 +643,13 @@ function die(g, L, cause) {
   g.cause = cause;
   held = false;
   const me = polar(g.r, g.theta, L.R);
-  if (!reduced) {
+  if (!reduced && cause !== "escape") {
     g.flash = 0;
     g.shake = 0;
   }
-  if (cause === "rock") {
+  if (cause === "escape") {
+    // Lost in the dark: nothing to see, the hole just lets go.
+  } else if (cause === "rock") {
     // Shattered: the pieces fly out, then the hole pulls them in.
     burst(me.x, me.y, 34, 240, tone.inner, 1.4, 2);
     burst(me.x, me.y, 12, 160, tone.mid, 1.4, 2.4);
@@ -772,10 +770,10 @@ function stepPlay(g, dt, L, A) {
   g.vr += ((held ? 2.1 : 0) - 1.15 * (H / g.r) ** 2) * dt;
   g.vr = Math.max(-1.1, Math.min(1.1, g.vr * Math.exp(-1.4 * dt)));
   g.r += g.vr * dt;
-  if (g.r >= A.edge) {
-    g.r = Math.max(A.edge, H + A.spark * 0.5);
-    g.vr = Math.min(0, g.vr);
-    if (g.mult > 1) g.pops.push({ x: polar(g.r, g.theta, L.R).x, y: polar(g.r, g.theta, L.R).y, t: 0, text: "×1" });
+  // No wall outside: drifting too far drops the multiplier, and leaving the screen ends the game.
+  if (g.r > A.edge && g.mult > 1) {
+    const at = polar(g.r, g.theta, L.R);
+    g.pops.push({ x: at.x, y: at.y, t: 0, text: "×1" });
     g.mult = 1;
     g.hot = 0;
   }
@@ -783,6 +781,7 @@ function stepPlay(g, dt, L, A) {
   const band = Math.max(1e-3, A.edge - H);
   g.close = Math.min(1, Math.max(0, 1 - (g.r - H) / band));
   const me = polar(g.r, g.theta, L.R);
+  if (Math.abs(me.x) > L.w / 2 + 24 || Math.abs(me.y) > L.h / 2 + 24) return die(g, L, "escape");
   if (g.close > 0.7) {
     g.hot += dt;
     if (g.hot >= 2.5 && g.mult < 5) {
@@ -812,7 +811,6 @@ function stepPlay(g, dt, L, A) {
     const d = g.rocks[i];
     d.r += d.vr * dt;
     d.theta += d.w * dt * (1.3 / d.r);
-    d.spin += d.spinRate * dt;
     const p = polar(d.r, d.theta, L.R);
     if (d.r < H) {
       // The hole eats it: a flare on the horizon and embers sucked in.
@@ -823,7 +821,7 @@ function stepPlay(g, dt, L, A) {
     }
     const gap2 = (p.x - me.x) ** 2 + (p.y - me.y) ** 2;
     // Hitbox matches the drawn rock, whose corners average 0.9 of its size.
-    if (gap2 < (d.size * 0.8 + 3.5) ** 2) return die(g, L, "rock");
+    if (gap2 < (d.size * 0.7 + 3) ** 2) return die(g, L, "rock");
     // A close shave pays once, when the rock has passed without touching.
     if (gap2 < (d.size + 18) ** 2) d.near = true;
     else if (d.near && !d.grazed) {
@@ -850,7 +848,7 @@ function stepPlay(g, dt, L, A) {
       g.photons.splice(i, 1);
       continue;
     }
-    if ((at.x - me.x) ** 2 + (at.y - me.y) ** 2 < 13 * 13) {
+    if ((at.x - me.x) ** 2 + (at.y - me.y) ** 2 < 20 * 20) {
       const gain = 40 * g.mult;
       g.score += gain;
       g.pops.push({ x: at.x, y: at.y, t: 0, text: "+" + gain });
@@ -869,7 +867,10 @@ function renderHud() {
   let note = "";
   if (g.state === "ready") note = touch ? "Hold to rise" : "Hold click or Space to rise";
   else if (g.state === "play") note = g.mult > 1 ? `×${g.mult}` : best ? `Best ${best}` : "";
-  else note = `${g.newBest ? "New best!" : `Best ${best}`} · ${touch ? "Tap" : "Click or Space"} to retry`;
+  else {
+    const head = g.newBest ? "New best!" : g.cause === "escape" ? "Lost in space" : `Best ${best}`;
+    note = `${head} · ${touch ? "Tap" : "Click or Space"} to retry`;
+  }
   const score = String(Math.floor(g.score));
   if (hudScore.textContent !== score) hudScore.textContent = score;
   if (g.shown !== note) {
@@ -908,95 +909,77 @@ function drawFlare(ctx, cx, cy, radius, theta, power) {
   ctx.globalAlpha = 1;
 }
 
+// A small dark moon: a round shadow with a crisp crescent lit by the disk, echoing the hole itself.
 function drawRock(ctx, d, cx, cy, R, H) {
   const x = cx + Math.cos(d.theta) * d.r * R;
   const y = cy + Math.sin(d.theta) * d.r * R;
+  const s = d.size;
   const heat = Math.min(1, Math.max(0, 1 - (d.r - H) / 0.45));
-  const lit = mix(tone.mid, tone.inner, 0.4 + heat * 0.6);
+  const lit = mix(tone.mid, tone.inner, 0.6 + heat * 0.4);
   ctx.globalCompositeOperation = "lighter";
-  // Its own streak along the orbit, in the disk's colors.
-  const len = Math.min(0.7, (30 + heat * 60) / (d.r * R));
-  ctx.lineCap = "butt";
-  for (let k = 0; k < 6; k += 1) {
-    const f = k / 6;
-    ctx.strokeStyle = rgba(lit, (0.32 + heat * 0.35) * (1 - f));
-    ctx.lineWidth = d.size * (0.5 - f * 0.4);
-    ctx.beginPath();
-    ctx.arc(cx, cy, d.r * R, d.theta - len * (f + 1 / 6), d.theta - len * f - 0.03 * (k === 0));
-    ctx.stroke();
-  }
-  if (heat > 0) {
-    const glow = d.size * (2 + heat * 2.4);
-    const halo = ctx.createRadialGradient(x, y, 0, x, y, glow);
-    halo.addColorStop(0, rgba(tone.inner, 0.5 * heat));
-    halo.addColorStop(1, rgba(tone.inner, 0));
-    ctx.fillStyle = halo;
-    ctx.beginPath();
-    ctx.arc(x, y, glow, 0, TAU);
-    ctx.fill();
-  }
+  // A faint wake along its orbit.
+  const len = Math.min(0.6, (24 + heat * 50) / (d.r * R));
+  const wake = ctx.createLinearGradient(x, y, cx + Math.cos(d.theta - len) * d.r * R, cy + Math.sin(d.theta - len) * d.r * R);
+  wake.addColorStop(0, rgba(lit, 0.28 + heat * 0.3));
+  wake.addColorStop(1, rgba(lit, 0));
+  ctx.strokeStyle = wake;
+  ctx.lineWidth = s * 0.9;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.arc(cx, cy, d.r * R, d.theta - len, d.theta);
+  ctx.stroke();
+  const glow = s * (2.4 + heat * 2);
+  const halo = ctx.createRadialGradient(x, y, s * 0.8, x, y, glow);
+  halo.addColorStop(0, rgba(lit, 0.3 + 0.35 * heat));
+  halo.addColorStop(1, rgba(lit, 0));
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(x, y, glow, 0, TAU);
+  ctx.fill();
   ctx.globalCompositeOperation = "source-over";
-  // A dark fragment lit from the hole's side, stretched by tides near the horizon.
-  const stretch = 1 + heat * 1.6;
-  const cos = Math.cos(d.spin);
-  const sin = Math.sin(d.spin);
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(d.theta);
-  ctx.scale(stretch, 1 / Math.sqrt(stretch));
-  ctx.beginPath();
-  for (let i = 0; i < d.shape.length; i += 1) {
-    const a = (i / d.shape.length) * TAU;
-    const px = Math.cos(a) * d.shape[i] * d.size;
-    const py = Math.sin(a) * d.shape[i] * d.size;
-    const rx = px * cos - py * sin;
-    const ry = px * sin + py * cos;
-    if (i) ctx.lineTo(rx, ry);
-    else ctx.moveTo(rx, ry);
-  }
-  ctx.closePath();
+  // Tides squeeze it along the orbit radius near the horizon.
+  ctx.scale(1 + heat * 0.35, 1 - heat * 0.15);
   ctx.fillStyle = tone.sky;
+  ctx.beginPath();
+  ctx.arc(0, 0, s, 0, TAU);
   ctx.fill();
-  ctx.clip();
-  // The hole is toward -x here, so the lit crescent faces it.
-  const light = ctx.createLinearGradient(-d.size * 1.2, 0, d.size * 0.5, 0);
-  light.addColorStop(0, rgba(lit, 0.95));
-  light.addColorStop(0.45, rgba(lit, 0.35 + heat * 0.4));
-  light.addColorStop(1, rgba(lit, heat * 0.3));
-  ctx.fillStyle = light;
-  ctx.fillRect(-d.size * 2, -d.size * 2, d.size * 4, d.size * 4);
-  ctx.lineWidth = 1.4;
   ctx.strokeStyle = rgba(lit, 0.6);
+  ctx.lineWidth = 1.2;
   ctx.stroke();
+  // The hole is toward -x: the crescent faces it and fattens as it falls in.
+  const face = ctx.createLinearGradient(-s, 0, s * 0.3, 0);
+  face.addColorStop(0, rgba(mix(lit, "255, 255, 255", 0.45), 1));
+  face.addColorStop(1, rgba(lit, 0.75));
+  ctx.fillStyle = face;
+  ctx.beginPath();
+  ctx.arc(0, 0, s, Math.PI / 2, (Math.PI * 3) / 2);
+  ctx.ellipse(0, 0, s * (0.15 - heat * 0.15) + 0.01, s, 0, (Math.PI * 3) / 2, Math.PI / 2, false);
+  ctx.fill();
   ctx.restore();
 }
 
+// A clean orb of light with a slow breathing ring, easy to spot from across the disk.
 function drawPhoton(ctx, x, y, fade, now, seed) {
-  const twinkle = reduced ? 1 : 0.7 + 0.3 * Math.sin(now / 140 + seed * 40);
-  const halo = ctx.createRadialGradient(x, y, 0, x, y, 16);
-  halo.addColorStop(0, rgba(tone.mid, 0.5 * fade));
+  const pulse = reduced ? 0.5 : 0.5 + 0.5 * Math.sin(now / 260 + seed * 40);
+  const halo = ctx.createRadialGradient(x, y, 0, x, y, 26);
+  halo.addColorStop(0, rgba(tone.inner, 0.55 * fade));
+  halo.addColorStop(0.35, rgba(tone.mid, 0.3 * fade));
   halo.addColorStop(1, rgba(tone.mid, 0));
   ctx.fillStyle = halo;
   ctx.beginPath();
-  ctx.arc(x, y, 16, 0, TAU);
+  ctx.arc(x, y, 26, 0, TAU);
   ctx.fill();
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(reduced ? 0 : now / 1800 + seed * TAU);
-  ctx.strokeStyle = rgba(tone.inner, 0.9 * fade);
-  ctx.lineCap = "round";
-  for (let k = 0; k < 4; k += 1) {
-    const len = (k % 2 ? 6 : 11) * twinkle;
-    ctx.lineWidth = k % 2 ? 1 : 1.5;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(Math.cos((k * Math.PI) / 2) * len, Math.sin((k * Math.PI) / 2) * len);
-    ctx.stroke();
-  }
-  ctx.restore();
+  ctx.strokeStyle = rgba(tone.inner, (0.35 + 0.35 * pulse) * fade);
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(x, y, 9 + pulse * 3, 0, TAU);
+  ctx.stroke();
   ctx.fillStyle = rgba("255, 255, 255", fade);
   ctx.beginPath();
-  ctx.arc(x, y, 2.6, 0, TAU);
+  ctx.arc(x, y, 5, 0, TAU);
   ctx.fill();
 }
 
@@ -1005,7 +988,7 @@ function drawSpark(ctx, g, cx, cy, R) {
   let theta = g.theta;
   let alpha = 1;
   if (g.state === "over") {
-    if (g.cause === "rock") return;
+    if (g.cause !== "horizon") return;
     const p = Math.min(1, g.overT / 0.6);
     r = g.deathR * (1 - p * p * 0.15);
     theta += p * 0.6;
@@ -1055,26 +1038,7 @@ function drawGame(ctx, dpr, L, now) {
     ctx.restore();
     return;
   }
-  const A = g.A;
   const H = R * holeScale;
-  if (g.state !== "over") {
-    // Soft outer limit: barely there, it lights up where the spark presses on it.
-    ctx.strokeStyle = rgba(tone.rim, 0.09);
-    ctx.lineWidth = 1;
-    ctx.setLineDash([2, 10]);
-    ctx.beginPath();
-    ctx.arc(cx, cy, A.edge * R, 0, TAU);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    const near = Math.max(0, 1 - (A.edge - g.r) / 0.2);
-    if (near > 0) {
-      ctx.strokeStyle = rgba(tone.rim, 0.5 * near);
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(cx, cy, A.edge * R, g.theta - 0.45, g.theta + 0.45);
-      ctx.stroke();
-    }
-  }
   ctx.globalCompositeOperation = "lighter";
   if (g.state === "play" && g.close > 0.35) drawFlare(ctx, cx, cy, H * 1.01, g.theta, ((g.close - 0.35) / 0.65) ** 2);
   for (const f of g.flares) drawFlare(ctx, cx, cy, H * 1.01, f.theta, f.power * (1 - f.t / f.dur));
