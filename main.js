@@ -483,9 +483,11 @@ function place(el, x, y, cx, cy) {
 
 // Mini-game: hold to push a spark of light outward, release to fall. Points grow near the
 // horizon, and the hole grows until it swallows you.
-const hole = document.querySelector(".hole");
-const hudScore = document.querySelector(".hud-score");
-const hudNote = document.querySelector(".hud-note");
+// The asset server ignores ?v=, so during a deploy an older cached page can load this script:
+// detached stand-ins keep the page working there, just without the game.
+const hole = document.querySelector(".hole") || document.createElement("button");
+const hudScore = document.querySelector(".hud-score") || document.createElement("div");
+const hudNote = document.querySelector(".hud-note") || document.createElement("div");
 const touchQuery = window.matchMedia("(hover: none)");
 const TAU = Math.PI * 2;
 const GROW_SECONDS = 90;
