@@ -273,10 +273,12 @@ p {
   transition: opacity 0.3s ease;
 }
 
-body.playing {
+body.playing,
+body.playing * {
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .playing #sky {

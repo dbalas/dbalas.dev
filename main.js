@@ -586,11 +586,6 @@ function ring(g, x, y, r0, r1, dur, color, width) {
   if (!reduced) g.rings.push({ x, y, r0, r1, dur, color, width, t: 0 });
 }
 
-// Half the length of a rock along its orbit, in px.
-function rockHalf(d) {
-  return d.size * 1.7;
-}
-
 function makeRock(A) {
   return {
     r: A.edge + 0.08,
@@ -598,10 +593,15 @@ function makeRock(A) {
     vr: -(0.12 + Math.random() * 0.12),
     w: 0.35 + Math.random() * 0.35,
     size: 8 + Math.random() * 3,
+    spin: Math.random() * TAU,
+    spinRate: (Math.random() - 0.5) * 1.6,
+    // Nearly round, with just enough wobble to read as rock.
+    shape: Array.from({ length: 9 }, () => 0.9 + Math.random() * 0.14),
   };
 }
 
 function startGame() {
+  window.getSelection()?.removeAllRanges();
   game = {
     state: "ready",
     t: 0,
@@ -810,12 +810,13 @@ function stepPlay(g, dt, L, A) {
   g.nextRock -= dt;
   if (g.nextRock <= 0) {
     g.rocks.push(makeRock(A));
-    g.nextRock = Math.max(0.95, 3.4 - g.t * 0.035) * (0.6 + Math.random() * 0.8);
+    g.nextRock = Math.max(0.7, 2.6 - g.t * 0.03) * (0.6 + Math.random() * 0.8);
   }
   for (let i = g.rocks.length - 1; i >= 0; i -= 1) {
     const d = g.rocks[i];
     d.r += d.vr * dt;
     d.theta += d.w * dt * (1.3 / d.r);
+    d.spin += d.spinRate * dt;
     const p = polar(d.r, d.theta, L.R);
     if (d.r < H) {
       // The hole eats it: a flare on the horizon and embers sucked in.
@@ -824,11 +825,9 @@ function stepPlay(g, dt, L, A) {
       g.rocks.splice(i, 1);
       continue;
     }
-    // Hitbox is a capsule along the orbit, matching the drawn arc (a little forgiving).
-    const along = ((((g.theta - d.theta) % TAU) + TAU * 1.5) % TAU - Math.PI) * d.r * L.R;
-    const off = along - Math.max(-rockHalf(d), Math.min(rockHalf(d), along));
-    const gap2 = ((g.r - d.r) * L.R) ** 2 + off ** 2;
-    if (gap2 < (d.size * 0.4 + 3) ** 2) return die(g, L, "rock");
+    const gap2 = (p.x - me.x) ** 2 + (p.y - me.y) ** 2;
+    // A little smaller than the drawn rock, so grazes feel fair.
+    if (gap2 < (d.size * 0.75 + 3) ** 2) return die(g, L, "rock");
     // A close shave pays once, when the rock has passed without touching.
     if (gap2 < (d.size + 18) ** 2) d.near = true;
     else if (d.near && !d.grazed) {
@@ -916,33 +915,40 @@ function drawFlare(ctx, cx, cy, radius, theta, power) {
   ctx.globalAlpha = 1;
 }
 
-// A chunk torn from the accretion disk: a thick tapered arc of its own orbit, bright at the front.
+// A black rock, backlit: a soft glow from the disk behind it outlines its silhouette.
 function drawRock(ctx, d, cx, cy, R, H) {
+  const x = cx + Math.cos(d.theta) * d.r * R;
+  const y = cy + Math.sin(d.theta) * d.r * R;
+  const s = d.size;
   const heat = Math.min(1, Math.max(0, 1 - (d.r - H) / 0.45));
-  const lit = mix(tone.mid, tone.inner, 0.6 + heat * 0.4);
-  const rad = d.r * R;
-  const span = (2 * rockHalf(d)) / rad;
-  const head = d.theta + span / 2;
+  const lit = mix(tone.mid, tone.inner, 0.5 + heat * 0.5);
   ctx.globalCompositeOperation = "lighter";
-  const x = cx + Math.cos(head) * rad;
-  const y = cy + Math.sin(head) * rad;
-  const glow = d.size * (2 + heat * 2);
-  const halo = ctx.createRadialGradient(x, y, 0, x, y, glow);
-  halo.addColorStop(0, rgba(lit, 0.3 + 0.3 * heat));
+  const glow = s * (2.3 + heat * 1.2);
+  const halo = ctx.createRadialGradient(x, y, s * 0.6, x, y, glow);
+  halo.addColorStop(0, rgba(lit, 0.55 + 0.35 * heat));
+  halo.addColorStop(0.35, rgba(lit, 0.2 + 0.2 * heat));
   halo.addColorStop(1, rgba(lit, 0));
   ctx.fillStyle = halo;
   ctx.beginPath();
   ctx.arc(x, y, glow, 0, TAU);
   ctx.fill();
-  ctx.lineCap = "butt";
-  for (let k = 0; k < 6; k += 1) {
-    ctx.strokeStyle = rgba(k ? lit : mix(lit, "255, 255, 255", 0.5), (0.95 - k * 0.15) * (0.75 + 0.25 * heat));
-    ctx.lineWidth = d.size * (1 - k * 0.14);
-    ctx.beginPath();
-    ctx.arc(cx, cy, rad, head - ((k + 1) * span) / 6, head - (k * span) / 6);
-    ctx.stroke();
-  }
   ctx.globalCompositeOperation = "source-over";
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(d.spin);
+  ctx.beginPath();
+  d.shape.forEach((k, i) => {
+    const a = (i / d.shape.length) * TAU;
+    ctx[i ? "lineTo" : "moveTo"](Math.cos(a) * k * s, Math.sin(a) * k * s);
+  });
+  ctx.closePath();
+  ctx.fillStyle = "#000";
+  ctx.fill();
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = rgba(lit, 0.55);
+  ctx.stroke();
+  ctx.restore();
 }
 
 // A clean orb of light with a slow breathing ring, easy to spot from across the disk.
@@ -1100,6 +1106,9 @@ canvas.addEventListener(
   },
   { passive: false },
 );
+// Long presses on phones would otherwise select text or open the callout menu.
+canvas.addEventListener("touchstart", (event) => game && event.preventDefault(), { passive: false });
+for (const type of ["selectstart", "contextmenu"]) document.addEventListener(type, (event) => game && event.preventDefault());
 window.addEventListener("pointerup", release);
 window.addEventListener("pointercancel", release);
 window.addEventListener("blur", release);
