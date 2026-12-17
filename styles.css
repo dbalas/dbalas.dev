@@ -30,19 +30,7 @@ canvas {
   inset: 0;
   width: 100%;
   height: 100%;
-  pointer-events: auto;
-  touch-action: none;
-  cursor: default;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
-}
-
-#sky.arm {
-  cursor:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' shape-rendering='crispEdges'%3E%3Cpath fill='%23000' d='M0 14h11v4H0zm21 0h11v4H21zM14 0h4v11h-4zm0 21h4v11h-4z'/%3E%3Cpath fill='%23fff' d='M1 15h9v2H1zm21 0h9v2h-9zM15 1h2v9h-2zm0 21h2v9h-2z'/%3E%3C/svg%3E")
-    16 16,
-    crosshair;
+  pointer-events: none;
 }
 
 .core {
@@ -218,6 +206,119 @@ p {
   }
 }
 
+.skills {
+  border-color: rgba(110, 214, 170, 0.5);
+  background: rgba(14, 40, 34, 0.66);
+  box-shadow:
+    inset 0 1px 0 rgba(110, 214, 170, 0.3),
+    0 10px 28px rgba(0, 0, 0, 0.28);
+  color: #eefaf5;
+}
+
+.skills:hover {
+  background: rgba(22, 58, 49, 0.8);
+  border-color: rgba(110, 214, 170, 0.85);
+}
+
+.hole {
+  position: fixed;
+  z-index: 1;
+  left: 50%;
+  top: 50%;
+  width: 240px;
+  height: 240px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+  transform: translate(-50%, -50%);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.hud {
+  position: fixed;
+  z-index: 1;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+.hud-score {
+  font-size: clamp(2rem, 9vw, 3.6rem);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+
+.hud-note {
+  max-width: 13em;
+  min-height: 1.4em;
+  margin-top: 0.5rem;
+  color: rgba(236, 230, 255, 0.72);
+  font-size: clamp(0.72rem, 2vw, 0.9rem);
+  line-height: 1.4;
+  text-wrap: balance;
+}
+
+.core,
+.badge,
+.mark,
+.spin {
+  transition: opacity 0.3s ease;
+}
+
+body.playing {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.playing #sky {
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+}
+
+.playing .hud {
+  opacity: 1;
+}
+
+.hud-note.bump {
+  animation: hud-bump 0.5s cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+
+@keyframes hud-bump {
+  from {
+    transform: scale(1.6);
+    color: #fff;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-note.bump {
+    animation: none;
+  }
+}
+
+.playing .core,
+.playing .badge,
+.playing .mark,
+.playing .spin {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.playing .hole {
+  pointer-events: none;
+}
+
+.hole:focus-visible,
 .badge:focus-visible,
 .mark:focus-visible,
 .spin:focus-visible {
@@ -260,5 +361,16 @@ p {
 @media (max-width: 720px) {
   p {
     margin-top: 0.45rem;
+  }
+}
+
+/* Six pills only fit the smallest orbit when they are tighter. */
+@media (max-width: 359px) {
+  .badge,
+  .mark {
+    gap: 5px;
+    height: 28px;
+    padding: 5px;
+    font-size: 11px;
   }
 }

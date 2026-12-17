@@ -127,6 +127,7 @@ function measure(w, h) {
     markMid: markOffsets[markOffsets.length - 1] / 2,
     speed: diskSpeed(R, orbit) * 0.8,
   };
+  hole.style.width = hole.style.height = 2 * R + "px";
   return layoutCache;
 }
 
@@ -445,7 +446,7 @@ function starField(w, h, R) {
       rad,
       speed: (0.000054 * (R * 3.2)) / rad,
       color: rgba(star.violet ? tone.star : "255, 252, 248", star.b),
-      streak: streak > 1.2 ? streak : 0,
+      streak,
       r: star.s * 0.55,
     };
   });
@@ -480,628 +481,98 @@ function place(el, x, y, cx, cy) {
   el.style.transform = `translate3d(${x - cx}px, ${y - cy}px, 0) translate(-50%, -50%)`;
 }
 
-const ART = 96;
-const SUB = 2;
-const PX = 2;
-const TURNS = 64;
+// Mini-game: hold to push a spark of light outward, release to fall. Points grow near the
+// horizon, and the hole grows until it swallows you.
+const hole = document.querySelector(".hole");
+const hudScore = document.querySelector(".hud-score");
+const hudNote = document.querySelector(".hud-note");
+const touchQuery = window.matchMedia("(hover: none)");
+const TAU = Math.PI * 2;
+const GROW_SECONDS = 90;
+const MAX_PARTS = 260;
+const parts = []; // decorative particles, in px from the hole's center
+let game = null;
+let held = false;
+let holeScale = 1;
+let fling = 0;
+let spinRate = 1;
+let hintHover = false;
+let dustClock = 0;
+let best = readBest();
 
-function shipOutline(src) {
-  const g = src.slice();
-  const at = (x, y) => (x < 0 || y < 0 || x >= ART || y >= ART ? 0 : src[y * ART + x]);
-  for (let y = 0; y < ART; y += 1) {
-    for (let x = 0; x < ART; x += 1) {
-      if (src[y * ART + x]) continue;
-      if (at(x - 1, y) || at(x + 1, y) || at(x, y - 1) || at(x, y + 1)) g[y * ART + x] = 9;
-    }
-  }
-  return g;
-}
-
-// Top half of each hull, center row last, nose pointing right. Mirrored at build time.
-// h hull, a accent, d dark metal, s panel seam, g canopy, e nozzle, f flame, n nav light, w beacon
-const SHIP_ART = [
-  [
-    "......aa",
-    "......hha",
-    "......hhhh",
-    "......shhhh",
-    "..ee..dhhhhhh",
-    ".eeddddhhhhhhhh",
-    "feeddhhhhhhhhssggg",
-    "feedhhhhhaaaahhhgggghhh",
-    "feedhhhhhhhhhhhhhhhhhhhhhw",
-  ],
-  [
-    "n",
-    "ha",
-    "hhha",
-    "shhhhh",
-    "dhhhhhhhh",
-    "ddhhhhhhhhhh",
-    "eddshhhhhhhhhhh",
-    "eddhhhhhaahhhhhhgg",
-    "fedhhhhhhhhhhhhhgggghhh",
-    "fedhhhhhhhhhhhhhhhhhhhhhhhw",
-  ],
-  [
-    "..dddddddd",
-    ".eaaaaaaaaad",
-    "fedddddddddd",
-    ".eaaaaaaaaad",
-    "....dhhhd",
-    "....dhhhhhhh",
-    "..eedhhhhhhhhhhh",
-    ".eedshhhhhhhhhhhhgg",
-    "feedhhhhhhaaaahhhgggghh",
-    "feedhhhhhhhhhhhhhhhhhhhhhh",
-  ],
-  [
-    "...dhhhhshhhhshhhhd",
-    "..edaaaasaaaasaaaahhh",
-    "..edhhhhshhhhshhhhhhhh",
-    "..edhhhhshhhhshhhhhhhhgg",
-    "feddhhhhshhhhshhhhhhhhggghh",
-    "feddhhhhshhhhshhhhhhhhhhhhhhw",
-  ],
-  [
-    "an",
-    "hha",
-    "shhh",
-    "dhhhh",
-    "edhhhhh......hh",
-    "edhhhhhhh...hhhd",
-    "eedhhhhhhhhhhhhhhhgg",
-    "feedhhhhhaaaahhhhhggghh",
-    "feedhhhhhhhhhhhhhhhhhhhhhhw",
-  ],
-  [
-    "..............an",
-    ".............hha",
-    "............hhh",
-    "...........hhhs",
-    "..........hhhhd",
-    ".........hhhhhd",
-    "..ee....hhhhhhd",
-    ".eeddhhhhhhhhhhhhgg",
-    "feedhhhhaaahhhhhhgggghh",
-    "feedhhhhhhhhhhhhhhhhhhhhhw",
-  ],
-  [
-    "an",
-    "hhh",
-    ".hhhh",
-    "..dhhhhh",
-    "eedhhhhhhggg",
-    "fedhhhhhhhggghhh",
-    "fedhhhhhhhhhhhhhhhw",
-  ],
-  [
-    ".........dd",
-    "....eaaaaaad",
-    "....edddddddd",
-    "..........dd......dd",
-    "..eedhhhhhhhhhhhhhhhhhh",
-    ".eeddhhhhhsshhhhhhsshhhhgg",
-    "feeddhhhhhhhhhhhhhhhhhhhggghh",
-    "feeddhhhhhhhhhhhhhhhhhhhhhhhhhw",
-  ],
-  [
-    "......hhhhhhh",
-    "....hhhhhhhhhhh",
-    "...hhahhhhhhhahh",
-    "..hhhhhhsssshhhhh",
-    ".ehhhhhsggggshhhhh",
-    "fehhhhsgggggghhhhh",
-    "fehhhhsggggggghhhhw",
-  ],
-  [
-    "dddddddddd",
-    "daaaaaaaad",
-    "dhhhhhhhhd",
-    "dhhhhhhhhd",
-    "dhhhhhhhhd",
-    "dhhhhhhhhd",
-    "....dd",
-    "....dd",
-    "...dhhhd",
-    "..edhhhhhgg",
-    ".edhhhhhhgggh",
-    "fedhhhhhhggggw",
-  ],
-  [
-    "........aa",
-    "......hhhha",
-    ".....hhhhhhh",
-    "....shhhhhhhh",
-    "....dhhhhhhhhhh",
-    "..fedhhhhhhhhhhhh",
-    "..fedhhhhhhaahhhhhgg",
-    "..fedhhhhhhhhhhhhhhggg",
-    "..fedhhhhhhhhhhhhhhhhhhhw",
-  ],
-  [
-    "an",
-    "hha",
-    ".hhh",
-    "edhhhhhhhhhhhhhhhhhh",
-    "fedhhhhhhhhhhhhhhhhhhhgg",
-    "fedhhhhhhsshhhhhhhhhhhggghh",
-    "fedhhhhhaaaaahhhhhhhhhhhhhhhw",
-  ],
-  [
-    "..............hhhan",
-    "...........hhhhhhhh",
-    ".........dhhhh",
-    "......edhhhh",
-    "....eedhhhhhhh",
-    "...feeddhhhhhhh",
-    "...feedhhhhaaahhggg",
-    "...feedhhhhhhhhhhhgghh",
-  ],
-  [
-    "....dddddddddddd",
-    "..edhhhhhhhhhhhhhd",
-    "..edhaaaaaaaaaaaahd",
-    "fedhhhhhhhhhhhhhhhhhh",
-    "fedhhhssssssssshhhhhhgg",
-    "fedhhhhhhhhhhhhhhhhhhggghw",
-  ],
-  [
-    "....an",
-    "....hhhhhhhhhd",
-    "....hhhh",
-    ".....hhhh",
-    "......hhhh",
-    "..ee...hhhh",
-    ".eeddhhhhhhhhhhhgg",
-    "feedhhhhhaaaahhhhgggh",
-    "feedhhhhhhhhhhhhhhhhhhhw",
-  ],
-  [
-    "......an....aa",
-    "......hh....hh",
-    ".......hh....hh",
-    "........hh....hh",
-    "..e......hh....hh",
-    "feddhhhhhhhhhhhhhhhggh",
-    "fedhhhhhhhhhhhhhhhhhhhhhw",
-  ],
-  [
-    "...............aan",
-    ".............hhhhh",
-    "...........hhhhh",
-    ".........hhhhhh",
-    ".......shhhhhh",
-    ".....edhhhhhh",
-    "....edhhhhhh",
-    "...fedhhhhhhgg",
-    "...fedhhhhhhhggh",
-  ],
-  [
-    ".........aaaaa",
-    ".......aahhhhhaa",
-    ".....aahhhhhhhhhaa",
-    "....ahhhhhhhhhhhhha",
-    "....hhhhhhhhhhhhhhh",
-    "...hhhhhh.....hhhhhh",
-    "...hhhhh.......hhhhh",
-    "fehhhhh.........hhhggg",
-    "fehhhhh.........hhhggg",
-    "fehhhhh.........hhhgggw",
-  ],
-  [
-    "......hhhhhhhhhhhan",
-    "....edhhhhhhhhhhh",
-    "....ddd",
-    "....ddd",
-    "....ddd",
-    "..eeddd",
-    ".feeddhhhhhhhhhhggg",
-    ".feeddhhhhaaahhhhhggghhhhw",
-  ],
-  [
-    "..............aa",
-    "..............hhhh",
-    "............hhgggghh",
-    "...........hhgggggghh",
-    ".........hhgggggggggghh",
-    ".......hhgggggggggggggghh",
-    ".....hhhgaaaaaaaaaaaaaaghhh",
-    "..edhhgggggggggggggggggggghh",
-    "fedhhgggggggggggggggggggggggghhw",
-  ],
-  [
-    "....d...d...d",
-    ".....d...d...d",
-    "......d...d...d",
-    "....hhhhhhhhhhh",
-    "..hhhhaaaaaaahhhh",
-    ".hhhhhhhhhhhhhhhhh",
-    ".hhhhhhhhhhhhhhhhhd..d",
-    "fhhhhhhhhhhhhhhhhhhddd",
-    "fhhhhhhhhhhhhhhhhhhgg",
-    "fssssssssssssshhhhhgggw",
-  ],
-  [
-    ".edhhhhhhhhhhhhhhan",
-    "fedhhhhaaaahhhhhhhhh",
-    ".edhhhhhhhhhhhhhhh",
-    "........dd....dd",
-    "........dd....dd",
-    "........dhhhhhd",
-    "........dhhhhhhgg",
-    "........dhhhhhhhggw",
-  ],
-  [
-    "................ddd",
-    "...............dhhha",
-    "...............dhhhh",
-    "...............dhhhh",
-    "...............dhhhh",
-    "..ee...........dhhhh",
-    ".eeddhhhhhhhhhhdhhhhh",
-    "feedhhhhhhhhhhhhhhhhgg",
-    "feedhhhhsshhhhsshhhhggw",
-  ],
-  [
-    "aa",
-    "hhhh",
-    ".hhhhhh",
-    "..hhhhhhhh",
-    "...hhhhhhhhhh",
-    "..hhhhhhhhhhhhhh",
-    ".hhhhhhhaaahhhhhhh",
-    "..fehhhhhhhhhhhhhhhhh",
-    "...ehhhhhhhhhhhhhhhhhgg",
-    "....hhhhhhhhhhhhhhhhhhggw",
-  ],
-  [
-    "....hhh.....hhh......hhhh",
-    "...hhhhh...hhhhh....hhhhhhh",
-    "..hhaaahh.hhaaahh..hhhhhhhhh",
-    "fehhhhhhhdhhhhhhhddhhhhhhhhhgg",
-    "fehhhhhhhdhhhhhhhddhhhhhhhhhhggw",
-  ],
-  [
-    "d.d...........hhhh",
-    ".d.d.......hhhhhhhhh",
-    "..d.d....hhhhhaaahhhh",
-    "...d.ddddhhhhhhhhhhhhh",
-    "d...dd..dhhhhhhhhhhhhhh",
-    ".dd....ddhhhhhhhhhhhggg",
-    "...dddd.dhhhhhhhhhhhggggw",
-  ],
-];
-
-const RAMPS = { h: [3, 1, 2, 10], a: [14, 4, 12, 4], d: [15, 11, 16, 11] };
-
-function shadeShip(at, x, y, half) {
-  const m = at(x, y);
-  const low = y > half;
-  const ramp = RAMPS[m];
-  if (ramp) {
-    if (at(x, y - 1) !== m) return ramp[0];
-    if (at(x, y + 1) !== m) return ramp[2];
-    return low ? ramp[3] : ramp[1];
-  }
-  if (m === "g") return at(x, y - 1) !== "g" && !low ? 6 : low ? 18 : 5;
-  if (m === "f") return at(x, y - 1) === "f" && at(x, y + 1) === "f" ? 13 : 8;
-  if (m === "e") return 7;
-  if (m === "s") return 16;
-  if (m === "n") return low ? 19 : 17;
-  if (m === "w") return 6;
-  return 0;
-}
-
-function packShip(src) {
-  const outlined = shipOutline(src);
-  let minX = ART;
-  let minY = ART;
-  let maxX = -1;
-  let maxY = -1;
-  const flames = [];
-  for (let y = 0; y < ART; y += 1) {
-    for (let x = 0; x < ART; x += 1) {
-      const v = outlined[y * ART + x];
-      if (!v) continue;
-      if (x < minX) minX = x;
-      if (y < minY) minY = y;
-      if (x > maxX) maxX = x;
-      if (y > maxY) maxY = y;
-      if (v === 8 || v === 13) flames.push({ x, y });
-    }
-  }
-  const w = Math.max(1, maxX - minX + 1);
-  const h = Math.max(1, maxY - minY + 1);
-  const idx = new Uint8Array(w * h);
-  for (let y = minY; y <= maxY; y += 1) {
-    for (let x = minX; x <= maxX; x += 1) idx[(y - minY) * w + (x - minX)] = outlined[y * ART + x];
-  }
-  const tips = [];
-  for (let i = 0; i < flames.length; i += 1) {
-    const f = flames[i];
-    let behind = false;
-    for (let j = 0; j < flames.length; j += 1) {
-      const o = flames[j];
-      if (o.x < f.x && f.x - o.x <= 4 && Math.abs(o.y - f.y) <= 3) behind = true;
-    }
-    if (behind) continue;
-    const ex = f.x - minX + 0.5 - w / 2;
-    const ey = f.y - minY + 0.5 - h / 2;
-    if (tips.some((tip) => Math.hypot(tip[0] - ex, tip[1] - ey) < 3)) continue;
-    tips.push([ex, ey]);
-  }
-  if (!tips.length) tips.push([2 - w / 2, 0]);
-  if (tips.length > 3) tips.length = 3;
-  return { idx, w, h, engines: tips, reach: Math.hypot(w, h) * 0.5 };
-}
-
-function buildShape(rows) {
-  const half = rows.length - 1;
-  const width = Math.max(...rows.map((r) => r.length));
-  const at = (x, y) => {
-    if (y < 0 || y > half * 2) return ".";
-    return rows[y <= half ? y : half * 2 - y][x] || ".";
-  };
-  const g = new Uint8Array(ART * ART);
-  for (let y = 0; y <= half * 2; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      const v = shadeShip(at, x, y, half);
-      if (!v) continue;
-      for (let dy = 0; dy < SUB; dy += 1) {
-        for (let dx = 0; dx < SUB; dx += 1) g[(2 + y * SUB + dy) * ART + 2 + x * SUB + dx] = v;
-      }
-    }
-  }
-  return packShip(g);
-}
-
-const SHAPES = SHIP_ART.map(buildShape);
-
-const UNIT = 40;
-const PARTS = 320;
-
-function hexRgb(hex) {
-  const n = parseInt(hex.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
-function rgbToHsl(r, g, b) {
-  r /= 255;
-  g /= 255;
-  b /= 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const l = (max + min) / 2;
-  if (max === min) return [0, 0, l];
-  const d = max - min;
-  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-  let h;
-  if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
-  else if (max === g) h = (b - r) / d + 2;
-  else h = (r - g) / d + 4;
-  return [h * 60, s, l];
-}
-
-function hslToRgb(h, s, l) {
-  h = ((h % 360) + 360) % 360;
-  const c = (1 - Math.abs(2 * l - 1)) * s;
-  const hp = h / 60;
-  const x = c * (1 - Math.abs((hp % 2) - 1));
-  let r = 0;
-  let g = 0;
-  let b = 0;
-  if (hp < 1) [r, g, b] = [c, x, 0];
-  else if (hp < 2) [r, g, b] = [x, c, 0];
-  else if (hp < 3) [r, g, b] = [0, c, x];
-  else if (hp < 4) [r, g, b] = [0, x, c];
-  else if (hp < 5) [r, g, b] = [x, 0, c];
-  else [r, g, b] = [c, 0, x];
-  const m = l - c / 2;
-  return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
-}
-
-function rgbCss(c) {
-  return `rgb(${c[0]},${c[1]},${c[2]})`;
-}
-
-const HULL_TONES = ["#c8ced8", "#8f9aab", "#5d6779", "#d6ccb8", "#7d8c83", "#a3b6cc"];
-const ACCENTS = ["#e5484d", "#f76b15", "#ffc53d", "#3dd68c", "#0090ff", "#8e4ec6", "#e93d82", "#00c2d7"];
-
-function paintOf(hullHex, accentHex) {
-  const [h, s, l] = rgbToHsl(...hexRgb(hullHex));
-  const [ah, as, al] = rgbToHsl(...hexRgb(accentHex));
-  const sat = Math.min(0.22, s);
-  const lit = (d) => Math.max(0.04, Math.min(0.94, l + d));
-  const paint = [];
-  paint[1] = hslToRgb(h, sat, lit(0));
-  paint[2] = hslToRgb(h, sat, lit(-0.17));
-  paint[3] = hslToRgb(h, sat * 0.8, lit(0.14));
-  paint[10] = hslToRgb(h, sat, lit(-0.08));
-  paint[4] = hslToRgb(ah, as, al);
-  paint[12] = hslToRgb(ah, as, al - 0.16);
-  paint[14] = hslToRgb(ah, as, Math.min(0.85, al + 0.13));
-  paint[11] = hslToRgb(h, sat * 0.6, 0.24);
-  paint[15] = hslToRgb(h, sat * 0.6, 0.34);
-  paint[16] = hslToRgb(h, sat * 0.6, 0.15);
-  paint[5] = [56, 152, 214];
-  paint[18] = [30, 84, 140];
-  paint[6] = [232, 246, 255];
-  paint[7] = [24, 22, 32];
-  paint[8] = [255, 146, 40];
-  paint[13] = [255, 238, 200];
-  paint[9] = hslToRgb(h, sat * 0.6, 0.07);
-  paint[17] = [255, 72, 72];
-  paint[19] = [72, 255, 140];
-  paint.flame = rgbCss(paint[8]);
-  paint.glass = rgbCss(paint[6]);
-  paint.hot = rgbCss(paint[13]);
-  paint.debris = [paint[3], paint[1], paint[4], paint[11]].map(rgbCss);
-  return paint;
-}
-
-const PAINTS = HULL_TONES.flatMap((hull) => ACCENTS.map((accent) => paintOf(hull, accent)));
-
-function mulberry32(a) {
-  return function rand() {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-const EX = 48;
-const EX_FRAMES = 8;
-const BOOM_KINDS = 24;
-const FIRE = [null, [255, 250, 236], [255, 214, 92], [255, 142, 38], [232, 70, 30], [140, 36, 34], [96, 84, 104], [60, 52, 72]];
-const BOOM_GROW = [0.3, 0.62, 0.85, 0.97, 1.04, 1.1, 1.14, 1.17];
-const WAVE_R = [0, 10, 15, 19, 21.5, 23];
-
-// Lumpy fireball that cools from white to smoke and dissolves through noise holes, plus a broken shockwave ring.
-function makeBoom(seed) {
-  const rand = mulberry32(seed * 997 + 13);
-  const c = EX / 2;
-  const blobs = [{ x: 0, y: 0, r: 1 }];
-  for (let i = 0; i < 6; i += 1) {
-    const a = (i / 6) * Math.PI * 2 + rand() * 0.9;
-    const d = 0.25 + rand() * 0.35;
-    blobs.push({ x: Math.cos(a) * d, y: Math.sin(a) * d, r: 0.45 + rand() * 0.35 });
-  }
-  // Smooth value noise (6px cells) so the fire breaks into clumps instead of speckle.
-  const cell = 6;
-  const span = EX / cell + 2;
-  const lattice = Array.from({ length: span * span }, () => rand());
-  const noise = new Float32Array(EX * EX);
-  for (let y = 0; y < EX; y += 1) {
-    for (let x = 0; x < EX; x += 1) {
-      const gx = x / cell;
-      const gy = y / cell;
-      const ix = gx | 0;
-      const iy = gy | 0;
-      const fx = (gx - ix) * (gx - ix) * (3 - 2 * (gx - ix));
-      const fy = (gy - iy) * (gy - iy) * (3 - 2 * (gy - iy));
-      const top = lattice[iy * span + ix] * (1 - fx) + lattice[iy * span + ix + 1] * fx;
-      const bottom = lattice[(iy + 1) * span + ix] * (1 - fx) + lattice[(iy + 1) * span + ix + 1] * fx;
-      noise[y * EX + x] = (top * (1 - fy) + bottom * fy) * 0.85 + rand() * 0.15;
-    }
-  }
-  const frames = [];
-  for (let f = 0; f < EX_FRAMES; f += 1) {
-    const t = f / (EX_FRAMES - 1);
-    const R = 16 * BOOM_GROW[f];
-    const g = new Uint8Array(EX * EX);
-    for (let y = 0; y < EX; y += 1) {
-      for (let x = 0; x < EX; x += 1) {
-        const px = (x - c + 0.5) / R;
-        const py = (y - c + 0.5) / R;
-        let field = 0;
-        for (let k = 0; k < blobs.length; k += 1) {
-          const b = blobs[k];
-          field = Math.max(field, 1 - Math.hypot(px - b.x, py - b.y) / b.r);
-        }
-        if (field <= 0) continue;
-        const i = y * EX + x;
-        const n = noise[i];
-        if (n < t * t * 0.85 + (1 - field) * t * 0.5) continue;
-        const heat = field * (1.15 - t * 1.1) + (0.5 - n) * 0.3;
-        if (heat > 0.72) g[i] = 1;
-        else if (heat > 0.5) g[i] = 2;
-        else if (heat > 0.32) g[i] = 3;
-        else if (heat > 0.16) g[i] = 4;
-        else if (heat > 0.04 || t < 0.35) g[i] = 5;
-        else g[i] = n > 0.6 ? 6 : 7;
-      }
-    }
-    const rr = WAVE_R[f];
-    if (rr) {
-      for (let k = 0; k < 160; k += 1) {
-        const a = (k / 160) * Math.PI * 2;
-        const x = Math.round(c + Math.cos(a) * rr);
-        const y = Math.round(c + Math.sin(a) * rr);
-        if (x < 0 || y < 0 || x >= EX || y >= EX) continue;
-        const i = y * EX + x;
-        if (g[i] || noise[(k * 7) % noise.length] < 0.15 + f * 0.12) continue;
-        g[i] = f < 3 ? 2 : f < 4 ? 3 : 6;
-      }
-    }
-    frames.push(g);
-  }
-  return frames;
-}
-
-const boomAtlas = document.createElement("canvas");
-boomAtlas.width = EX * EX_FRAMES;
-boomAtlas.height = EX * BOOM_KINDS;
-{
-  const ictx = boomAtlas.getContext("2d");
-  const img = ictx.createImageData(boomAtlas.width, boomAtlas.height);
-  const data = img.data;
-  for (let seed = 0; seed < BOOM_KINDS; seed += 1) {
-    const frames = makeBoom(seed);
-    for (let f = 0; f < EX_FRAMES; f += 1) {
-      const cell = frames[f];
-      const ox = f * EX;
-      const oy = seed * EX;
-      for (let y = 0; y < EX; y += 1) {
-        for (let x = 0; x < EX; x += 1) {
-          const v = cell[y * EX + x];
-          if (!v) continue;
-          const c = FIRE[v];
-          const o = ((oy + y) * boomAtlas.width + ox + x) * 4;
-          data[o] = c[0];
-          data[o + 1] = c[1];
-          data[o + 2] = c[2];
-          data[o + 3] = 255;
-        }
-      }
-    }
-  }
-  ictx.putImageData(img, 0, 0);
-}
-
-let aim = null;
-let hovered = null;
-const ships = [];
-const bursts = [];
-const parts = Array.from({ length: PARTS }, () => ({
-  life: 0,
-  max: 1,
-  x: 0,
-  y: 0,
-  vx: 0,
-  vy: 0,
-  rgb: "#fff",
-  front: 0,
-  size: 1,
-}));
-let partCursor = 0;
-
-function emitPart(x, y, vx, vy, life, rgb, front, size = 1) {
-  for (let n = 0; n < PARTS; n += 1) {
-    partCursor = (partCursor + 1) % PARTS;
-    const p = parts[partCursor];
-    if (p.life > 0) continue;
-    p.life = life;
-    p.max = life;
-    p.x = x;
-    p.y = y;
-    p.vx = vx;
-    p.vy = vy;
-    p.rgb = rgb;
-    p.front = front;
-    p.size = size;
-    return;
+function readBest() {
+  try {
+    return Number(localStorage.getItem("dbalas.best")) || 0;
+  } catch {
+    return 0;
   }
 }
 
-function stepParts(dt) {
-  const drag = Math.max(0, 1 - dt * 1.4);
-  for (let i = 0; i < PARTS; i += 1) {
+function saveBest(score) {
+  try {
+    localStorage.setItem("dbalas.best", String(score));
+  } catch {
+    // Private mode: the record just lasts this visit.
+  }
+}
+
+// Blend two "r, g, b" palette colors.
+function mix(a, b, t) {
+  const x = a.split(",");
+  const y = b.split(",");
+  return x.map((v, i) => Math.round(+v + (+y[i] - +v) * t)).join(", ");
+}
+
+// Distances are in hole radii (R) so a resize mid-game keeps the same game.
+function arena(L) {
+  return { edge: (Math.min(L.w, L.h) / 2 - 14) / L.R, gap: 18 / L.R, spark: 4.5 / L.R };
+}
+
+// Leaves a thin gap at GROW_SECONDS, then keeps growing past the edge so every game ends.
+function horizon(t, A) {
+  return Math.min(A.edge + 0.1, 1 + Math.max(0, A.edge - A.gap - 1) * (t / GROW_SECONDS) ** 1.4);
+}
+
+function orbitSpeed(r) {
+  return 1.35 * (1.35 / r) ** 1.2;
+}
+
+function polar(r, theta, R) {
+  return { x: Math.cos(theta) * r * R, y: Math.sin(theta) * r * R };
+}
+
+function emit(x, y, vx, vy, life, color, size, pull, drag) {
+  if (reduced) return;
+  if (parts.length >= MAX_PARTS) parts.shift();
+  parts.push({ x, y, vx, vy, life, max: life, color, size, pull, drag });
+}
+
+function burst(x, y, count, speed, color, pull, size = 1.6) {
+  for (let i = 0; i < count; i += 1) {
+    const a = Math.random() * TAU;
+    const v = speed * (0.3 + Math.random() * 0.7);
+    emit(x, y, Math.cos(a) * v, Math.sin(a) * v, 0.6 + Math.random() * 0.7, color, size * (0.6 + Math.random() * 0.8), pull, 2.2);
+  }
+}
+
+// Particles with pull fall toward the hole and vanish at the horizon.
+function stepParts(dt, R) {
+  const edge = R * holeScale;
+  for (let i = parts.length - 1; i >= 0; i -= 1) {
     const p = parts[i];
-    if (p.life <= 0) continue;
     p.life -= dt;
+    const d = Math.hypot(p.x, p.y) || 1;
+    if (p.life <= 0 || (p.pull && d < edge)) {
+      parts[i] = parts[parts.length - 1];
+      parts.pop();
+      continue;
+    }
+    if (p.pull) {
+      const a = p.pull * R * (R / d) ** 2;
+      p.vx -= (p.x / d) * a * dt;
+      p.vy -= (p.y / d) * a * dt;
+    }
+    const drag = Math.exp(-p.drag * dt);
     p.vx *= drag;
     p.vy *= drag;
     p.x += p.vx * dt;
@@ -1109,633 +580,600 @@ function stepParts(dt) {
   }
 }
 
-function drawParts(ctx, front, dpr) {
-  ctx.save();
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  for (let i = 0; i < PARTS; i += 1) {
-    const p = parts[i];
-    if (p.life <= 0 || p.front !== front) continue;
-    ctx.globalAlpha = Math.max(0, p.life / p.max);
-    ctx.fillStyle = p.rgb;
-    ctx.fillRect(Math.round(p.x / PX) * PX, Math.round(p.y / PX) * PX, PX * p.size, PX * p.size);
-  }
-  ctx.restore();
+function ring(g, x, y, r0, r1, dur, color, width) {
+  if (!reduced) g.rings.push({ x, y, r0, r1, dur, color, width, t: 0 });
 }
 
-function fleetTarget(w, h) {
-  const m = Math.min(w, h);
-  const base = m < 680 ? 4 : m < 960 ? 6 : 8;
-  return Math.round(base * 1.5);
-}
-
-function pickSide(except) {
-  let left = 0;
-  let right = 0;
-  for (let i = 0; i < ships.length; i += 1) {
-    const ship = ships[i];
-    if (ship === except || ship.parked) continue;
-    if (ship.side < 0) left += 1;
-    else right += 1;
-  }
-  if (left > right + 1) return 1;
-  if (right > left + 1) return -1;
-  return Math.random() < 0.5 ? -1 : 1;
-}
-
-function maxScale(world) {
-  const m = Math.min(world.w, world.h);
-  if (m < 520) return 1.2;
-  if (m < 800) return 1.4;
-  return 1.65;
-}
-
-function fleetWorld(w, h, cx, cy, orbit) {
-  return { w, h, cx, cy, margin: 18, exclusion: orbit + 58 };
-}
-
-function sideBox(ship, world) {
-  const pad = world.margin + ship.reach * 0.5;
-  const gap = world.exclusion + ship.reach * 0.5;
-  if (ship.side < 0) return { x0: pad, x1: Math.max(pad, world.cx - gap), y0: pad, y1: world.h - pad };
-  return { x0: Math.min(world.w - pad, world.cx + gap), x1: world.w - pad, y0: pad, y1: world.h - pad };
-}
-
-// Next waypoint on the ship's own side, far enough away to make a real leg of flight.
-function pickGoal(ship, world) {
-  const box = sideBox(ship, world);
-  let best = null;
-  for (let n = 0; n < 16; n += 1) {
-    const x = box.x0 + Math.random() * (box.x1 - box.x0);
-    const y = box.y0 + Math.random() * (box.y1 - box.y0);
-    if (!pointInside(world, x, y, ship.reach)) continue;
-    best = { x, y };
-    if (Math.hypot(x - ship.x, y - ship.y) > 160) break;
-  }
-  return best || randomPoint(world, ship.reach);
-}
-
-function mixAng(a, b, t) {
-  return Math.atan2(Math.sin(a) * (1 - t) + Math.sin(b) * t, Math.cos(a) * (1 - t) + Math.cos(b) * t);
-}
-
-function turnToward(ship, target, dt, rate) {
-  const delta = Math.atan2(Math.sin(target - ship.heading), Math.cos(target - ship.heading));
-  const max = rate * dt;
-  ship.heading += Math.max(-max, Math.min(max, delta));
-}
-
-function pointInside(world, x, y, reach) {
-  if (Math.hypot(x - world.cx, y - world.cy) < world.exclusion + reach * 0.45) return false;
-  const m = world.margin + reach * 0.2;
-  if (x < m || y < m || x > world.w - m || y > world.h - m) return false;
-  if (x > world.w - 86 && y < 72) return false;
-  return true;
-}
-
-function pairGap(a, b) {
-  return (a.reach + b.reach) * 0.7 + 26;
-}
-
-function clearOf(p, reach, self) {
-  for (let i = 0; i < ships.length; i += 1) {
-    const s = ships[i];
-    if (!s.alive || s === self) continue;
-    if (Math.hypot(s.x - p.x, s.y - p.y) < (s.reach + reach) * 0.7 + 26) return false;
-  }
-  return true;
-}
-
-function randomPoint(world, reach) {
-  for (let n = 0; n < 24; n += 1) {
-    const x = world.margin + Math.random() * (world.w - world.margin * 2);
-    const y = world.margin + Math.random() * (world.h - world.margin * 2);
-    if (pointInside(world, x, y, reach)) return { x, y };
-  }
+function makeRock(A) {
+  const sides = 6 + ((Math.random() * 3) | 0);
   return {
-    x: world.margin + reach,
-    y: world.h * 0.5,
+    r: A.edge + 0.08,
+    theta: Math.random() * TAU,
+    vr: -(0.12 + Math.random() * 0.12),
+    w: 0.35 + Math.random() * 0.35,
+    size: 4.5 + Math.random() * 3,
+    spin: Math.random() * TAU,
+    spinRate: (Math.random() - 0.5) * 4,
+    shape: Array.from({ length: sides }, () => 0.68 + Math.random() * 0.5),
   };
 }
 
-function entryPoint(world, reach) {
-  for (let n = 0; n < 16; n += 1) {
-    const side = (Math.random() * 4) | 0;
-    let x = world.margin + reach * 0.35;
-    let y = world.margin + reach * 0.35;
-    if (side === 1) x = world.w - x;
-    if (side === 2) x = world.margin + Math.random() * (world.w - world.margin * 2);
-    if (side === 3) {
-      x = world.margin + Math.random() * (world.w - world.margin * 2);
-      y = world.h - y;
-    } else if (side < 2) y = world.margin + Math.random() * (world.h - world.margin * 2);
-    if (!pointInside(world, x, y, reach)) continue;
-    if (aim && Math.hypot(x - aim.x, y - aim.y) < 90) continue;
-    return { x, y };
-  }
-  return randomPoint(world, reach);
-}
-
-function safePoint(world, ship) {
-  for (let n = 0; n < 28; n += 1) {
-    const p = randomPoint(world, ship.reach);
-    const far = !aim || Math.hypot(p.x - aim.x, p.y - aim.y) > 90;
-    if (far && clearOf(p, ship.reach, ship)) return p;
-  }
-  return randomPoint(world, ship.reach);
-}
-
-function blankShip() {
-  return {
-    alive: false,
-    parked: false,
-    x: 0,
-    y: 0,
-    heading: 0,
-    speed: 28,
-    phase: 0,
-    scale: 1,
-    reach: UNIT,
-    cruise: 28,
-    goal: null,
-    shape: 0,
-    color: 0,
-    exhaust: 0,
-    respawnAt: 0,
-    avoiding: false,
-    side: -1,
-    entering: false,
+function startGame() {
+  game = {
+    state: "ready",
+    t: 0,
+    overT: 0,
+    r: 0,
+    theta: -Math.PI / 2,
+    vr: 0,
+    score: 0,
+    mult: 1,
+    hot: 0,
+    close: 0,
+    rocks: [],
+    photons: [],
+    pops: [],
+    rings: [],
+    flares: [],
+    trail: [],
+    nextRock: 2.5,
+    nextPhoton: 1.5,
+    flash: -1,
+    shake: -1,
+    shown: "",
   };
+  held = false;
+  ring(game, 0, 0, layoutCache ? layoutCache.R : 100, Math.hypot(window.innerWidth, window.innerHeight) / 2, 0.8, tone.inner, 3);
+  document.body.classList.add("playing");
+  kick();
 }
 
-function rerollShip(ship, world) {
-  let shape = (Math.random() * SHAPES.length) | 0;
-  let color = (Math.random() * PAINTS.length) | 0;
-  for (let n = 0; n < 8; n += 1) {
-    let clash = false;
-    for (let i = 0; i < ships.length; i += 1) {
-      const other = ships[i];
-      if (other !== ship && other.alive && other.shape === shape && other.color === color) clash = true;
+function endGame() {
+  game = null;
+  held = false;
+  canvas.style.transform = "";
+  document.body.classList.remove("playing");
+  hudNote.textContent = "";
+  kick();
+}
+
+function die(g, L, cause) {
+  g.state = "over";
+  g.overT = 0;
+  g.deathR = g.r;
+  g.deathScale = holeScale;
+  g.cause = cause;
+  held = false;
+  const me = polar(g.r, g.theta, L.R);
+  if (!reduced) {
+    g.flash = 0;
+    g.shake = 0;
+  }
+  if (cause === "rock") {
+    // Shattered: the pieces fly out, then the hole pulls them in.
+    burst(me.x, me.y, 34, 240, tone.inner, 1.4, 2);
+    burst(me.x, me.y, 12, 160, tone.mid, 1.4, 2.4);
+    ring(g, me.x, me.y, 6, 70, 0.5, tone.inner, 3);
+  } else {
+    // Swallowed: the light smears along its orbit into the hole.
+    for (let i = 0; i < 30; i += 1) {
+      const v = 60 + Math.random() * 120;
+      const tx = -Math.sin(g.theta);
+      const ty = Math.cos(g.theta);
+      emit(me.x, me.y, tx * v + (Math.random() - 0.5) * 40, ty * v + (Math.random() - 0.5) * 40, 1.2, i % 3 ? tone.inner : tone.mid, 1.4 + Math.random(), 3, 0.4);
     }
-    if (!clash) break;
-    shape = (Math.random() * SHAPES.length) | 0;
-    color = (Math.random() * PAINTS.length) | 0;
+    g.flares.push({ theta: g.theta, t: 0, dur: 0.9, power: 1.6 });
   }
-  ship.shape = shape;
-  ship.color = color;
-  ship.scale = 0.85 + Math.random() * (maxScale(world) - 0.85);
-  ship.reach = SHAPES[shape].reach * PX * ship.scale;
-  ship.cruise = (22 + Math.random() * 26) / Math.pow(ship.scale, 0.35);
-  ship.speed = ship.cruise;
-  ship.goal = null;
-  ship.phase = Math.random() * Math.PI * 2;
+  ring(g, 0, 0, holeScale * L.R, holeScale * L.R * 1.7, 0.7, tone.inner, 4);
+  g.rocks.forEach((d) => {
+    const p = polar(d.r, d.theta, L.R);
+    burst(p.x, p.y, 5, 80, tone.mid, 2.5, 1.8);
+  });
+  g.rocks.length = 0;
+  g.photons.length = 0;
+  const final = Math.floor(g.score);
+  g.newBest = final > best;
+  if (g.newBest) {
+    best = final;
+    saveBest(best);
+  }
 }
 
-let lastEntry = -1e9;
-
-function dropShip(ship, world, now) {
-  if (now - lastEntry < 1100) {
-    ship.respawnAt = now + 700 + Math.random() * 1700;
+function press() {
+  if (!game) return;
+  if (game.state === "over") {
+    if (game.overT > 0.9) startGame();
     return;
   }
-  rerollShip(ship, world);
-  ship.side = pickSide(ship);
-  const margin = 64;
-  const span = Math.max(80, world.h - margin * 2);
-  let y = margin + Math.random() * span;
-  for (let n = 0; n < 12; n += 1) {
-    const tryY = margin + Math.random() * span;
-    let crowded = false;
-    for (let i = 0; i < ships.length; i += 1) {
-      const other = ships[i];
-      if (!other.alive || other.side !== ship.side) continue;
-      if (Math.abs(other.y - tryY) < 72) crowded = true;
-    }
-    y = tryY;
-    if (!crowded) break;
-  }
-  ship.y = y;
-  const slip = Math.random() * 48;
-  ship.x = ship.side < 0 ? -ship.reach - slip : world.w + ship.reach + slip;
-  const inward = ship.side < 0 ? 0 : Math.PI;
-  ship.enterAim = inward + (Math.random() - 0.5) * 1.35;
-  ship.heading = ship.enterAim;
-  ship.entering = true;
-  ship.alive = true;
-  ship.parked = false;
-  ship.exhaust = Math.random() * 0.08;
-  ship.respawnAt = 0;
-  ship.avoiding = false;
-  ship.bucket = -1;
-  lastEntry = now;
+  held = true;
 }
 
-function ensureFleet(world, now) {
-  const want = fleetTarget(world.w, world.h);
-  while (ships.length < want) {
-    const ship = blankShip();
-    ship.side = pickSide(null);
-    ship.alive = false;
-    ship.respawnAt = now + 250 + Math.random() * 4800;
-    ships.push(ship);
+function release() {
+  held = false;
+}
+
+function bumpNote() {
+  hudNote.classList.remove("bump");
+  void hudNote.offsetWidth;
+  hudNote.classList.add("bump");
+}
+
+function spawnDust(dt, L, A) {
+  if (reduced) return;
+  dustClock += dt * (game && game.state === "play" ? 26 + game.t * 0.3 : 16);
+  while (dustClock >= 1) {
+    dustClock -= 1;
+    const a = Math.random() * TAU;
+    const d = A.edge * L.R * (0.8 + Math.random() * 0.3);
+    const v = orbitSpeed(d / L.R) * d * (0.75 + Math.random() * 0.2);
+    const color = Math.random() < 0.15 ? tone.outer : tone.mid;
+    emit(Math.cos(a) * d, Math.sin(a) * d, -Math.sin(a) * v, Math.cos(a) * v, 3 + Math.random() * 2, color, 0.8 + Math.random() * 0.7, 2.2, 0.45);
   }
-  for (let i = 0; i < ships.length; i += 1) {
-    const ship = ships[i];
-    if (i >= want) {
-      ship.alive = false;
-      ship.parked = true;
+}
+
+function stepGame(dt, L) {
+  const settle = reduced ? 1 : Math.min(1, dt * 4);
+  fling += ((game ? 1 : 0) - fling) * settle;
+  if (Math.abs(fling - Math.round(fling)) < 0.001) fling = Math.round(fling);
+  stepParts(dt, L.R);
+  const g = game;
+  const playing = g && g.state === "play";
+  spinRate += ((playing ? 1 + 2.5 * Math.min(1, g.t / GROW_SECONDS) : 1) - spinRate) * Math.min(1, dt * 2);
+  if (!g || g.state === "over") {
+    holeScale += (1 - holeScale) * (g && g.overT < 0.35 ? 0 : settle);
+    if (Math.abs(holeScale - 1) < 0.002) holeScale = 1;
+  }
+  if (!g) return;
+  const A = arena(L);
+  g.A = A;
+  spawnDust(dt, L, A);
+  for (let i = g.rings.length - 1; i >= 0; i -= 1) {
+    g.rings[i].t += dt;
+    if (g.rings[i].t >= g.rings[i].dur) g.rings.splice(i, 1);
+  }
+  for (let i = g.flares.length - 1; i >= 0; i -= 1) {
+    g.flares[i].t += dt;
+    if (g.flares[i].t >= g.flares[i].dur) g.flares.splice(i, 1);
+  }
+  for (let i = g.pops.length - 1; i >= 0; i -= 1) {
+    g.pops[i].t += dt;
+    if (g.pops[i].t > 0.9) g.pops.splice(i, 1);
+  }
+  if (g.shake >= 0) {
+    g.shake += dt;
+    const amp = 7 * (1 - g.shake / 0.4);
+    canvas.style.transform = amp > 0 ? `translate(${(Math.random() - 0.5) * amp}px, ${(Math.random() - 0.5) * amp}px)` : "";
+    if (amp <= 0) g.shake = -1;
+  }
+  if (g.flash >= 0) g.flash += dt;
+  if (g.state === "ready") {
+    if (!g.r) g.r = 1 + (A.edge - 1) * 0.5;
+    g.theta += dt * orbitSpeed(g.r);
+    holeScale = 1;
+    if (held) g.state = "play";
+  } else if (g.state === "play") {
+    stepPlay(g, dt, L, A);
+  } else {
+    g.overT += dt;
+    if (g.overT > 7) endGame();
+  }
+  if (game && g.state !== "over") {
+    g.trail.push([g.r, g.theta]);
+    if (g.trail.length > 26) g.trail.shift();
+  }
+}
+
+function stepPlay(g, dt, L, A) {
+  g.t += dt;
+  const H = horizon(g.t, A);
+  holeScale = H;
+  g.vr += ((held ? 2.1 : 0) - 1.15 * (H / g.r) ** 2) * dt;
+  g.vr = Math.max(-1.1, Math.min(1.1, g.vr * Math.exp(-1.4 * dt)));
+  g.r += g.vr * dt;
+  if (g.r >= A.edge) {
+    g.r = Math.max(A.edge, H + A.spark * 0.5);
+    g.vr = Math.min(0, g.vr);
+    if (g.mult > 1) g.pops.push({ x: polar(g.r, g.theta, L.R).x, y: polar(g.r, g.theta, L.R).y, t: 0, text: "×1" });
+    g.mult = 1;
+    g.hot = 0;
+  }
+  g.theta += dt * orbitSpeed(g.r);
+  const band = Math.max(1e-3, A.edge - H);
+  g.close = Math.min(1, Math.max(0, 1 - (g.r - H) / band));
+  const me = polar(g.r, g.theta, L.R);
+  if (g.close > 0.7) {
+    g.hot += dt;
+    if (g.hot >= 2.5 && g.mult < 5) {
+      g.mult += 1;
+      g.hot = 0;
+      ring(g, me.x, me.y, 8, 54, 0.6, tone.inner, 2.5);
+      bumpNote();
+    }
+  }
+  g.score += dt * 30 * g.close ** 3 * g.mult;
+  if (held) {
+    // Exhaust: pushed toward the hole and behind the spark.
+    const ox = Math.cos(g.theta);
+    const oy = Math.sin(g.theta);
+    for (let k = 0; k < 2; k += 1) {
+      const v = 70 + Math.random() * 60;
+      const back = 30 + Math.random() * 40;
+      emit(me.x, me.y, -ox * v + oy * back + (Math.random() - 0.5) * 30, -oy * v - ox * back + (Math.random() - 0.5) * 30, 0.35 + Math.random() * 0.2, tone.rim, 1.2 + Math.random(), 1.5, 2.5);
+    }
+  }
+  g.nextRock -= dt;
+  if (g.nextRock <= 0) {
+    g.rocks.push(makeRock(A));
+    g.nextRock = Math.max(0.7, 2.6 - g.t * 0.03) * (0.6 + Math.random() * 0.8);
+  }
+  for (let i = g.rocks.length - 1; i >= 0; i -= 1) {
+    const d = g.rocks[i];
+    d.r += d.vr * dt;
+    d.theta += d.w * dt * (1.3 / d.r);
+    d.spin += d.spinRate * dt;
+    const p = polar(d.r, d.theta, L.R);
+    if (d.r < H) {
+      // The hole eats it: a flare on the horizon and embers sucked in.
+      g.flares.push({ theta: d.theta, t: 0, dur: 0.6, power: 1 });
+      burst(p.x, p.y, 10, 70, mix(tone.mid, tone.inner, 0.5), 3, 1.6);
+      g.rocks.splice(i, 1);
       continue;
     }
-    if (ship.parked) {
-      ship.parked = false;
-      ship.alive = false;
-      ship.side = pickSide(ship);
-      ship.respawnAt = now + 400 + Math.random() * 3600;
+    const gap2 = (p.x - me.x) ** 2 + (p.y - me.y) ** 2;
+    // Hitbox matches the drawn rock, whose corners average 0.9 of its size.
+    if (gap2 < (d.size * 0.8 + 3.5) ** 2) return die(g, L, "rock");
+    // A close shave pays once, when the rock has passed without touching.
+    if (gap2 < (d.size + 18) ** 2) d.near = true;
+    else if (d.near && !d.grazed) {
+      d.grazed = true;
+      const gain = 25 * g.mult;
+      g.score += gain;
+      g.pops.push({ x: me.x, y: me.y, t: 0, text: "Close! +" + gain });
+      ring(g, me.x, me.y, 6, 40, 0.5, mix(tone.mid, tone.inner, 0.5), 2);
+      burst(me.x, me.y, 10, 120, tone.inner, 0, 1.4);
     }
   }
-}
-
-function desiredHeading(ship, world) {
-  if (ship.entering) return { angle: ship.enterAim, hot: false };
-  if (!ship.goal || Math.hypot(ship.goal.x - ship.x, ship.goal.y - ship.y) < 48) ship.goal = pickGoal(ship, world);
-  const dx = ship.x - world.cx;
-  const dy = ship.y - world.cy;
-  const dist = Math.hypot(dx, dy) || 1;
-  const out = Math.atan2(dy, dx);
-  const inner = world.exclusion + ship.reach * 0.58;
-  let angle = Math.atan2(ship.goal.y - ship.y, ship.goal.x - ship.x) + Math.sin(ship.phase * 3) * 0.14;
-  let hot = false;
-  if (dist < inner + 70 && Math.cos(angle - out) < 0.2) {
-    const tangent = Math.cos(out + Math.PI / 2 - angle) > 0 ? out + Math.PI / 2 : out - Math.PI / 2;
-    angle = mixAng(tangent, out, Math.max(0, Math.min(1, (inner - dist) / 40 + 0.25)));
-    hot = dist < inner;
+  g.nextPhoton -= dt;
+  if (g.nextPhoton <= 0) {
+    g.photons.push({ r: H + A.gap * 0.6 + Math.random() * band * 0.3, theta: g.theta + 1.5 + Math.random() * 2.5, life: 7, seed: Math.random() });
+    g.nextPhoton = 2 + Math.random() * 1.5;
   }
-  let away = null;
-  let nd = Infinity;
-  for (let i = 0; i < ships.length; i += 1) {
-    const other = ships[i];
-    if (!other.alive || other === ship) continue;
-    const d = Math.hypot(ship.x - other.x, ship.y - other.y);
-    if (d < pairGap(ship, other) && d < nd) {
-      nd = d;
-      away = Math.atan2(ship.y - other.y, ship.x - other.x);
-    }
-  }
-  if (away !== null) return { angle: mixAng(angle, away, 0.55), hot: true };
-  return { angle, hot };
-}
-
-function containShip(ship, world) {
-  const dx = ship.x - world.cx;
-  const dy = ship.y - world.cy;
-  const dist = Math.hypot(dx, dy) || 1;
-  const pad = world.margin + ship.reach * 0.55;
-  if (ship.entering) {
-    const arrived = ship.side < 0 ? ship.x > pad : ship.x < world.w - pad;
-    if (arrived) ship.entering = false;
-  }
-  const edge = 8;
-  if (ship.y < edge) ship.y = edge;
-  else if (ship.y > world.h - edge) ship.y = world.h - edge;
-  if (ship.entering) return;
-  const limit = world.exclusion + ship.reach * 0.28;
-  if (dist < limit) {
-    const push = Math.min(limit - dist, 2);
-    ship.x += (dx / dist) * push;
-    ship.y += (dy / dist) * push;
-  }
-  if (ship.x < edge) ship.x = edge;
-  else if (ship.x > world.w - edge) ship.x = world.w - edge;
-}
-
-function stepShip(ship, dt, world) {
-  const steer = desiredHeading(ship, world);
-  ship.avoiding = steer.hot;
-  const rate = (steer.hot ? 1.5 : 0.9) / Math.pow(ship.scale, 0.32);
-  const bend = Math.abs(Math.atan2(Math.sin(steer.angle - ship.heading), Math.cos(steer.angle - ship.heading)));
-  turnToward(ship, steer.angle, dt, rate);
-  // Ease off through tight turns, open the throttle on straights.
-  const target = ship.cruise * (1 - 0.45 * Math.min(1, bend / 1.6)) * (steer.hot ? 1.2 : 1);
-  ship.speed += (target - ship.speed) * Math.min(1, dt * 1.8);
-  ship.x += Math.cos(ship.heading) * ship.speed * dt;
-  ship.y += Math.sin(ship.heading) * ship.speed * dt;
-  ship.phase += dt * 0.22;
-  if (ship.phase > 80) ship.phase -= 80;
-  containShip(ship, world);
-}
-
-function separateShips(dt) {
-  const step = Math.min(80 * dt, 5);
-  for (let i = 0; i < ships.length; i += 1) {
-    const a = ships[i];
-    if (!a.alive) continue;
-    for (let j = i + 1; j < ships.length; j += 1) {
-      const b = ships[j];
-      if (!b.alive || a.entering || b.entering) continue;
-      let dx = b.x - a.x;
-      let dy = b.y - a.y;
-      const d = Math.hypot(dx, dy) || 0.001;
-      const need = pairGap(a, b);
-      if (d >= need) continue;
-      const push = Math.min(step, (need - d) * 0.45);
-      dx /= d;
-      dy /= d;
-      a.x -= dx * push;
-      a.y -= dy * push;
-      b.x += dx * push;
-      b.y += dy * push;
-    }
-  }
-}
-
-const paintCache = new Map();
-
-function paintedShip(shape, color, hot) {
-  const key = shape * 100 + color + (hot ? 50 : 0);
-  const cached = paintCache.get(key);
-  if (cached) return cached;
-  const src = SHAPES[shape];
-  const pal = PAINTS[color];
-  const img = new ImageData(src.w, src.h);
-  const d = img.data;
-  for (let i = 0; i < src.idx.length; i += 1) {
-    const idx = src.idx[i];
-    if (!idx) continue;
-    const c = idx === 9 && hot ? [255, 255, 255] : pal[idx];
-    if (!c) continue;
-    const o = i * 4;
-    d[o] = c[0];
-    d[o + 1] = c[1];
-    d[o + 2] = c[2];
-    d[o + 3] = 255;
-  }
-  paintCache.set(key, img);
-  return img;
-}
-
-function rotateShip(src, angle, ship) {
-  const w = src.width;
-  const h = src.height;
-  const c = Math.ceil(Math.hypot(w, h));
-  if (!ship.canvas) ship.canvas = document.createElement("canvas");
-  if (ship.canvas.width !== c || ship.canvas.height !== c) {
-    ship.canvas.width = c;
-    ship.canvas.height = c;
-    ship.scratch = null;
-  }
-  if (!ship.rctx) ship.rctx = ship.canvas.getContext("2d");
-  if (!ship.scratch || ship.scratch.width !== c) ship.scratch = ship.rctx.createImageData(c, c);
-  const data = ship.scratch.data;
-  data.fill(0);
-  if (!ship.mask || ship.mask.length !== c * c) ship.mask = new Uint8Array(c * c);
-  else ship.mask.fill(0);
-  const mask = ship.mask;
-  const sd = src.data;
-  const cx = w * 0.5;
-  const cy = h * 0.5;
-  const ox = c * 0.5;
-  const oy = c * 0.5;
-  const cos = Math.cos(angle);
-  const sin = Math.sin(angle);
-  for (let y = 0; y < c; y += 1) {
-    for (let x = 0; x < c; x += 1) {
-      const dx = x - ox + 0.5;
-      const dy = y - oy + 0.5;
-      const sx = cos * dx + sin * dy + cx;
-      const sy = -sin * dx + cos * dy + cy;
-      const ix = sx | 0;
-      const iy = sy | 0;
-      if (ix < 0 || iy < 0 || ix >= w || iy >= h) continue;
-      const si = (iy * w + ix) * 4;
-      if (!sd[si + 3]) continue;
-      const di = (y * c + x) * 4;
-      data[di] = sd[si];
-      data[di + 1] = sd[si + 1];
-      data[di + 2] = sd[si + 2];
-      data[di + 3] = 255;
-      mask[y * c + x] = 1;
-    }
-  }
-  for (let y = 1; y < c - 1; y += 1) {
-    for (let x = 1; x < c - 1; x += 1) {
-      const i = y * c + x;
-      if (mask[i]) continue;
-      const n = [i - 1, i + 1, i - c, i + c];
-      let count = 0;
-      let srcI = -1;
-      for (let k = 0; k < 4; k += 1) {
-        if (!mask[n[k]]) continue;
-        count += 1;
-        if (srcI < 0) srcI = n[k];
-      }
-      if (count >= 3 && srcI >= 0) {
-        const o = i * 4;
-        const s = srcI * 4;
-        data[o] = data[s];
-        data[o + 1] = data[s + 1];
-        data[o + 2] = data[s + 2];
-        data[o + 3] = 255;
-      }
-    }
-  }
-  ship.rctx.putImageData(ship.scratch, 0, 0);
-  return ship.canvas;
-}
-
-function quanta(heading) {
-  const bucket = Math.round((heading / (Math.PI * 2)) * TURNS);
-  const b = ((bucket % TURNS) + TURNS) % TURNS;
-  return { b, angle: (b / TURNS) * Math.PI * 2 };
-}
-
-function syncSprite(ship, hot) {
-  const q = quanta(ship.heading);
-  const key = ship.shape * 100 + ship.color + (hot ? 50 : 0);
-  if (ship.bucket === q.b && ship.spriteKey === key && ship.canvas) return q;
-  ship.bucket = q.b;
-  ship.spriteKey = key;
-  rotateShip(paintedShip(ship.shape, ship.color, hot), q.angle, ship);
-  return q;
-}
-
-function stepExhaust(ship, dt, hot) {
-  if (!dt) return;
-  ship.exhaust += dt;
-  const rate = hot ? 0.07 : 0.14;
-  const ang = quanta(ship.heading).angle;
-  const cos = Math.cos(ang);
-  const sin = Math.sin(ang);
-  const u = PX * ship.scale;
-  const engines = SHAPES[ship.shape].engines;
-  const paint = PAINTS[ship.color];
-  let spins = 0;
-  while (ship.exhaust >= rate && spins < 2) {
-    ship.exhaust -= rate;
-    spins += 1;
-    for (let i = 0; i < engines.length; i += 1) {
-      const e = engines[i];
-      const jitter = (Math.random() - 0.5) * 10;
-      emitPart(
-        ship.x + (e[0] * cos - e[1] * sin) * u,
-        ship.y + (e[0] * sin + e[1] * cos) * u,
-        -cos * (34 + Math.random() * 18) - sin * jitter,
-        -sin * (34 + Math.random() * 18) + cos * jitter,
-        0.28 + Math.random() * 0.16,
-        Math.random() < 0.35 ? paint.glass : paint.flame,
-        0,
-      );
-    }
-  }
-}
-
-function drawShip(ctx, ship, dpr, hot) {
-  syncSprite(ship, hot);
-  const px = PX * ship.scale;
-  const dw = ship.canvas.width * px;
-  const dh = ship.canvas.height * px;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(ship.canvas, Math.round(ship.x - dw / 2), Math.round(ship.y - dh / 2), dw, dh);
-  ctx.imageSmoothingEnabled = true;
-}
-
-function pickShip(x, y) {
-  let best = null;
-  let bestD = Infinity;
-  for (let i = 0; i < ships.length; i += 1) {
-    const s = ships[i];
-    if (!s.alive) continue;
-    const d = (x - s.x) * (x - s.x) + (y - s.y) * (y - s.y);
-    const r = Math.max(22, s.reach * 0.92);
-    if (d <= r * r && d < bestD) {
-      best = s;
-      bestD = d;
-    }
-  }
-  return best;
-}
-
-function refreshHover() {
-  hovered = aim ? pickShip(aim.x, aim.y) : null;
-  canvas.classList.toggle("arm", !!hovered);
-}
-
-function spawnBurst(x, y, ship, now) {
-  if (bursts.length > 8) bursts.shift();
-  const paint = PAINTS[ship.color];
-  const s = Math.min(1.5, ship.scale);
-  bursts.push({ x, y, kind: (Math.random() * BOOM_KINDS) | 0, t: now, scale: Math.min(2.3, ship.scale) });
-  const mx = Math.cos(ship.heading) * ship.speed * 0.6;
-  const my = Math.sin(ship.heading) * ship.speed * 0.6;
-  for (let i = 0; i < 16; i += 1) {
-    const a = Math.random() * Math.PI * 2;
-    const v = (80 + Math.random() * 110) * s;
-    emitPart(x, y, Math.cos(a) * v, Math.sin(a) * v, 0.2 + Math.random() * 0.25, i % 3 ? paint.hot : paint.flame, 1);
-  }
-  for (let i = 0; i < 12; i += 1) {
-    const a = Math.random() * Math.PI * 2;
-    const v = (20 + Math.random() * 70) * s;
-    emitPart(x, y, mx + Math.cos(a) * v, my + Math.sin(a) * v, 0.7 + Math.random() * 0.7, paint.debris[i % 4], 1, i % 3 ? 1 : 2);
-  }
-}
-
-function destroyShip(ship, now) {
-  if (!ship.alive) return;
-  const x = ship.x;
-  const y = ship.y;
-  spawnBurst(x, y, ship, now);
-  ship.alive = false;
-  ship.respawnAt = now + 500 + Math.random() * 3400;
-}
-
-function fxLive() {
-  if (bursts.length) return true;
-  for (let i = 0; i < PARTS; i += 1) if (parts[i].life > 0) return true;
-  return false;
-}
-
-function runFleet(ctx, dpr, now, dt, motionDt, w, h, cx, cy, orbit) {
-  const world = fleetWorld(w, h, cx, cy, orbit);
-  ensureFleet(world, now);
-  refreshHover();
-  const want = fleetTarget(w, h);
-  for (let i = 0; i < ships.length; i += 1) {
-    const ship = ships[i];
-    if (ship.parked || i >= want) continue;
-    if (!ship.alive) {
-      if (now >= ship.respawnAt) dropShip(ship, world, now);
+  for (let i = g.photons.length - 1; i >= 0; i -= 1) {
+    const p = g.photons[i];
+    p.life -= dt;
+    p.theta += 0.25 * dt;
+    const at = polar(p.r, p.theta, L.R);
+    if (p.life <= 0 || p.r < H + A.spark) {
+      if (p.r < H + A.spark) burst(at.x, at.y, 6, 40, tone.inner, 3, 1.4);
+      g.photons.splice(i, 1);
       continue;
     }
-    if (motionDt) stepShip(ship, motionDt, world);
+    if ((at.x - me.x) ** 2 + (at.y - me.y) ** 2 < 13 * 13) {
+      const gain = 40 * g.mult;
+      g.score += gain;
+      g.pops.push({ x: at.x, y: at.y, t: 0, text: "+" + gain });
+      ring(g, at.x, at.y, 4, 34, 0.45, tone.inner, 2);
+      burst(at.x, at.y, 14, 150, tone.inner, 0, 1.6);
+      g.photons.splice(i, 1);
+    }
   }
-  if (motionDt) {
-    separateShips(motionDt);
-    for (let i = 0; i < ships.length; i += 1) if (ships[i].alive) containShip(ships[i], world);
+  if (g.r - H < A.spark) die(g, L, "horizon");
+}
+
+function renderHud() {
+  const g = game;
+  if (!g) return;
+  const touch = touchQuery.matches;
+  let note = "";
+  if (g.state === "ready") note = touch ? "Hold to rise" : "Hold click or Space to rise";
+  else if (g.state === "play") note = g.mult > 1 ? `×${g.mult}` : best ? `Best ${best}` : "";
+  else note = `${g.newBest ? "New best!" : `Best ${best}`} · ${touch ? "Tap" : "Click or Space"} to retry`;
+  const score = String(Math.floor(g.score));
+  if (hudScore.textContent !== score) hudScore.textContent = score;
+  if (g.shown !== note) {
+    g.shown = note;
+    hudNote.textContent = note;
   }
-  for (let i = 0; i < ships.length; i += 1) {
-    const ship = ships[i];
-    if (!ship.alive) continue;
-    stepExhaust(ship, motionDt, ship === hovered);
+}
+
+function drawParts(ctx, cx, cy) {
+  ctx.lineCap = "round";
+  for (let i = 0; i < parts.length; i += 1) {
+    const p = parts[i];
+    const k = p.life / p.max;
+    const x = cx + p.x;
+    const y = cy + p.y;
+    ctx.strokeStyle = rgba(p.color, Math.min(1, k * 1.6) * 0.85);
+    ctx.lineWidth = p.size;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - p.vx * 0.035, y - p.vy * 0.035);
+    ctx.stroke();
   }
-  stepParts(dt);
+}
+
+// A glowing arc hugging the horizon at one angle.
+function drawFlare(ctx, cx, cy, radius, theta, power) {
+  const spread = 0.16 + 0.22 * power;
+  for (let k = 0; k < 3; k += 1) {
+    ctx.strokeStyle = rgba(k ? tone.rim : tone.inner, Math.min(1, power) * (0.85 - k * 0.25));
+    ctx.lineWidth = (1.5 + power * 2.5) * (1 + k * 1.6);
+    ctx.globalAlpha = 1 / (1 + k * 1.5);
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, theta - spread * (1 + k * 0.4), theta + spread * (1 + k * 0.4));
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawRock(ctx, d, cx, cy, R, H) {
+  const x = cx + Math.cos(d.theta) * d.r * R;
+  const y = cy + Math.sin(d.theta) * d.r * R;
+  const heat = Math.min(1, Math.max(0, 1 - (d.r - H) / 0.45));
+  const lit = mix(tone.mid, tone.inner, 0.4 + heat * 0.6);
+  ctx.globalCompositeOperation = "lighter";
+  // Its own streak along the orbit, in the disk's colors.
+  const len = Math.min(0.7, (30 + heat * 60) / (d.r * R));
+  ctx.lineCap = "butt";
+  for (let k = 0; k < 6; k += 1) {
+    const f = k / 6;
+    ctx.strokeStyle = rgba(lit, (0.32 + heat * 0.35) * (1 - f));
+    ctx.lineWidth = d.size * (0.5 - f * 0.4);
+    ctx.beginPath();
+    ctx.arc(cx, cy, d.r * R, d.theta - len * (f + 1 / 6), d.theta - len * f - 0.03 * (k === 0));
+    ctx.stroke();
+  }
+  if (heat > 0) {
+    const glow = d.size * (2 + heat * 2.4);
+    const halo = ctx.createRadialGradient(x, y, 0, x, y, glow);
+    halo.addColorStop(0, rgba(tone.inner, 0.5 * heat));
+    halo.addColorStop(1, rgba(tone.inner, 0));
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(x, y, glow, 0, TAU);
+    ctx.fill();
+  }
+  ctx.globalCompositeOperation = "source-over";
+  // A dark fragment lit from the hole's side, stretched by tides near the horizon.
+  const stretch = 1 + heat * 1.6;
+  const cos = Math.cos(d.spin);
+  const sin = Math.sin(d.spin);
   ctx.save();
-  drawParts(ctx, 0, dpr);
-  for (let i = 0; i < ships.length; i += 1) {
-    const ship = ships[i];
-    if (!ship.alive) continue;
-    drawShip(ctx, ship, dpr, ship === hovered);
+  ctx.translate(x, y);
+  ctx.rotate(d.theta);
+  ctx.scale(stretch, 1 / Math.sqrt(stretch));
+  ctx.beginPath();
+  for (let i = 0; i < d.shape.length; i += 1) {
+    const a = (i / d.shape.length) * TAU;
+    const px = Math.cos(a) * d.shape[i] * d.size;
+    const py = Math.sin(a) * d.shape[i] * d.size;
+    const rx = px * cos - py * sin;
+    const ry = px * sin + py * cos;
+    if (i) ctx.lineTo(rx, ry);
+    else ctx.moveTo(rx, ry);
+  }
+  ctx.closePath();
+  ctx.fillStyle = tone.sky;
+  ctx.fill();
+  ctx.clip();
+  // The hole is toward -x here, so the lit crescent faces it.
+  const light = ctx.createLinearGradient(-d.size * 1.2, 0, d.size * 0.5, 0);
+  light.addColorStop(0, rgba(lit, 0.95));
+  light.addColorStop(0.45, rgba(lit, 0.35 + heat * 0.4));
+  light.addColorStop(1, rgba(lit, heat * 0.3));
+  ctx.fillStyle = light;
+  ctx.fillRect(-d.size * 2, -d.size * 2, d.size * 4, d.size * 4);
+  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = rgba(lit, 0.6);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawPhoton(ctx, x, y, fade, now, seed) {
+  const twinkle = reduced ? 1 : 0.7 + 0.3 * Math.sin(now / 140 + seed * 40);
+  const halo = ctx.createRadialGradient(x, y, 0, x, y, 16);
+  halo.addColorStop(0, rgba(tone.mid, 0.5 * fade));
+  halo.addColorStop(1, rgba(tone.mid, 0));
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(x, y, 16, 0, TAU);
+  ctx.fill();
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(reduced ? 0 : now / 1800 + seed * TAU);
+  ctx.strokeStyle = rgba(tone.inner, 0.9 * fade);
+  ctx.lineCap = "round";
+  for (let k = 0; k < 4; k += 1) {
+    const len = (k % 2 ? 6 : 11) * twinkle;
+    ctx.lineWidth = k % 2 ? 1 : 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos((k * Math.PI) / 2) * len, Math.sin((k * Math.PI) / 2) * len);
+    ctx.stroke();
+  }
+  ctx.restore();
+  ctx.fillStyle = rgba("255, 255, 255", fade);
+  ctx.beginPath();
+  ctx.arc(x, y, 2.6, 0, TAU);
+  ctx.fill();
+}
+
+function drawSpark(ctx, g, cx, cy, R) {
+  let r = g.r;
+  let theta = g.theta;
+  let alpha = 1;
+  if (g.state === "over") {
+    if (g.cause === "rock") return;
+    const p = Math.min(1, g.overT / 0.6);
+    r = g.deathR * (1 - p * p * 0.15);
+    theta += p * 0.6;
+    alpha = 1 - p;
+    if (alpha <= 0) return;
+  }
+  const heat = g.close;
+  const tint = mix(tone.mid, tone.outer, heat * 0.7);
+  const trail = g.trail;
+  ctx.lineCap = "round";
+  for (let i = 1; i < trail.length; i += 1) {
+    const k = i / trail.length;
+    ctx.strokeStyle = rgba(tint, k * k * 0.75 * alpha);
+    ctx.lineWidth = 1 + k * 5;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(trail[i - 1][1]) * trail[i - 1][0] * R, cy + Math.sin(trail[i - 1][1]) * trail[i - 1][0] * R);
+    ctx.lineTo(cx + Math.cos(trail[i][1]) * trail[i][0] * R, cy + Math.sin(trail[i][1]) * trail[i][0] * R);
+    ctx.stroke();
+  }
+  const x = cx + Math.cos(theta) * r * R;
+  const y = cy + Math.sin(theta) * r * R;
+  const glow = (held ? 30 : 22) * (1 + heat * 0.25);
+  const halo = ctx.createRadialGradient(x, y, 0, x, y, glow);
+  halo.addColorStop(0, rgba("255, 255, 255", 0.95 * alpha));
+  halo.addColorStop(0.3, rgba(mix(tone.inner, tone.outer, heat * 0.6), 0.5 * alpha));
+  halo.addColorStop(1, rgba(tint, 0));
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(x, y, glow, 0, TAU);
+  ctx.fill();
+  ctx.fillStyle = rgba("255, 255, 255", alpha);
+  ctx.beginPath();
+  ctx.arc(x, y, 4.5, 0, TAU);
+  ctx.fill();
+}
+
+function drawGame(ctx, dpr, L, now) {
+  const g = game;
+  if (!g && !parts.length) return;
+  const { cx, cy, R } = L;
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.globalCompositeOperation = "lighter";
+  drawParts(ctx, cx, cy);
+  ctx.globalCompositeOperation = "source-over";
+  if (!g || !g.A) {
+    ctx.restore();
+    return;
+  }
+  const A = g.A;
+  const H = R * holeScale;
+  if (g.state !== "over") {
+    // Soft outer limit: barely there, it lights up where the spark presses on it.
+    ctx.strokeStyle = rgba(tone.rim, 0.09);
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 10]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, A.edge * R, 0, TAU);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const near = Math.max(0, 1 - (A.edge - g.r) / 0.2);
+    if (near > 0) {
+      ctx.strokeStyle = rgba(tone.rim, 0.5 * near);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, A.edge * R, g.theta - 0.45, g.theta + 0.45);
+      ctx.stroke();
+    }
+  }
+  ctx.globalCompositeOperation = "lighter";
+  if (g.state === "play" && g.close > 0.35) drawFlare(ctx, cx, cy, H * 1.01, g.theta, ((g.close - 0.35) / 0.65) ** 2);
+  for (const f of g.flares) drawFlare(ctx, cx, cy, H * 1.01, f.theta, f.power * (1 - f.t / f.dur));
+  ctx.globalCompositeOperation = "source-over";
+  for (const d of g.rocks) drawRock(ctx, d, cx, cy, R, holeScale);
+  ctx.globalCompositeOperation = "lighter";
+  for (const p of g.photons) {
+    const fade = Math.min(1, p.life / 1.2, (7 - p.life) / 0.4);
+    drawPhoton(ctx, cx + Math.cos(p.theta) * p.r * R, cy + Math.sin(p.theta) * p.r * R, fade, now, p.seed);
+  }
+  drawSpark(ctx, g, cx, cy, R);
+  for (const rg of g.rings) {
+    const k = rg.t / rg.dur;
+    const ease = 1 - (1 - k) ** 3;
+    ctx.strokeStyle = rgba(rg.color, 0.75 * (1 - k));
+    ctx.lineWidth = rg.width * (1 - k) + 0.5;
+    ctx.beginPath();
+    ctx.arc(cx + rg.x, cy + rg.y, rg.r0 + (rg.r1 - rg.r0) * ease, 0, TAU);
+    ctx.stroke();
+  }
+  if (g.flash >= 0 && g.flash < 0.35) {
+    ctx.fillStyle = rgba(tone.inner, 0.22 * (1 - g.flash / 0.35));
+    ctx.fillRect(0, 0, L.w, L.h);
+  }
+  ctx.globalCompositeOperation = "source-over";
+  ctx.font = "500 14px Sora, sans-serif";
+  ctx.textAlign = "center";
+  for (const pop of g.pops) {
+    const k = pop.t / 0.9;
+    const rise = reduced ? 0 : (1 - (1 - k) ** 3) * 30;
+    ctx.fillStyle = rgba(tone.inner, 1 - k * k);
+    ctx.fillText(pop.text, cx + pop.x, cy + pop.y - 14 - rise);
   }
   ctx.restore();
 }
 
-function drawBursts(ctx, dpr, now) {
-  const dur = reduced ? 260 : 720;
+// Discreet invitation: the rim beats every few seconds, and steadily under the pointer.
+function drawHint(ctx, dpr, L, now) {
+  if (game) return;
+  const periodic = !reduced;
+  if (!hintHover && !periodic) return;
+  let k = 0.3;
+  if (!reduced) {
+    const t = hintHover ? now % 1400 : now % 5000;
+    if (t > 1400) return;
+    k = t / 1400;
+  }
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.imageSmoothingEnabled = false;
-  for (let i = bursts.length - 1; i >= 0; i -= 1) {
-    const b = bursts[i];
-    const t = (now - b.t) / dur;
-    if (t >= 1) {
-      bursts.splice(i, 1);
-      continue;
-    }
-    const frame = Math.min(EX_FRAMES - 1, (t * EX_FRAMES) | 0);
-    const px = PX * (1.15 + b.scale * 0.35);
-    const dw = EX * px;
-    ctx.globalAlpha = t > 0.72 ? 1 - (t - 0.72) / 0.28 : 1;
-    ctx.drawImage(boomAtlas, frame * EX, b.kind * EX, EX, EX, Math.round(b.x - dw / 2), Math.round(b.y - dw / 2), dw, dw);
-  }
-  ctx.imageSmoothingEnabled = true;
+  ctx.strokeStyle = rgba(tone.inner, 0.8 * (1 - k));
+  ctx.lineWidth = 3 * (1 - k) + 1;
+  ctx.beginPath();
+  ctx.arc(L.cx, L.cy, L.R * holeScale * (1.04 + 0.3 * k), 0, TAU);
+  ctx.stroke();
   ctx.restore();
-  drawParts(ctx, 1, dpr);
 }
 
-canvas.addEventListener("contextmenu", (event) => event.preventDefault());
-canvas.addEventListener("pointerleave", () => {
-  aim = null;
-  hovered = null;
-  canvas.classList.remove("arm");
+hole.addEventListener("click", () => {
+  if (!game) startGame();
 });
-canvas.addEventListener("pointermove", (event) => {
-  if (event.pointerType === "touch") return;
-  aim = { x: event.clientX, y: event.clientY };
-  refreshHover();
+hole.addEventListener("pointerenter", () => {
+  hintHover = true;
+  kick();
+});
+hole.addEventListener("pointerleave", () => {
+  hintHover = false;
+  kick();
 });
 canvas.addEventListener(
   "pointerdown",
   (event) => {
-    if (event.pointerType === "mouse" && event.button !== 0) return;
+    if (!game || (event.pointerType === "mouse" && event.button !== 0)) return;
     event.preventDefault();
-    const hit = pickShip(event.clientX, event.clientY);
-    if (!hit) return;
-    destroyShip(hit, performance.now());
-    kick();
+    press();
   },
   { passive: false },
 );
+window.addEventListener("pointerup", release);
+window.addEventListener("pointercancel", release);
+window.addEventListener("blur", release);
+window.addEventListener("keydown", (event) => {
+  if (!game) return;
+  if (event.key === "Escape") {
+    endGame();
+  } else if (event.key === " " || event.key === "ArrowUp") {
+    event.preventDefault();
+    if (!event.repeat) press();
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+  }
+});
+window.addEventListener("keyup", (event) => {
+  if (game && (event.key === " " || event.key === "ArrowUp")) {
+    event.preventDefault();
+    release();
+  }
+});
 
 let looping = false;
 let lastNow = 0;
+let spinClock = 0;
 
 function frame(now) {
   if (document.hidden) {
@@ -1745,33 +1183,44 @@ function frame(now) {
   }
   const dt = lastNow ? Math.min(0.05, (now - lastNow) / 1000) : 0.016;
   lastNow = now;
-  const motionDt = reduced ? 0 : dt;
   const { dpr, w, h } = fit();
-  const { R, orbit, cx, cy, offsets, mid, markOffsets, markMid, speed } = measure(w, h);
-  const clock = reduced ? 0 : now;
+  const L = measure(w, h);
+  const { R, orbit, cx, cy, offsets, mid, markOffsets, markMid, speed } = L;
+  stepGame(dt, L);
+  renderHud();
+  if (!reduced) spinClock += dt * 1000 * spinRate;
+  const clock = spinClock;
   const { back, wash, front } = ensureLayers(dpr, w, h, cx, cy, R);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.drawImage(back.canvas, 0, 0, w, h);
   ctx.setTransform(dpr, 0, 0, dpr, cx * dpr, cy * dpr);
   const { baked, rings } = starField(w, h, R);
+  // Gravitational lensing: light bends around the hole, so stars behind it move outward
+  // and stretch along an Einstein ring that widens as the hole grows.
+  const einstein = R * 1.3 * holeScale;
+  const e4 = 4 * einstein * einstein;
   for (let i = 0; i < baked.length; i += 1) {
     const star = baked[i];
     const a = star.a + clock * star.speed;
     const cos = Math.cos(a);
     const sin = Math.sin(a);
-    const x = cos * star.rad;
-    const y = sin * star.rad;
-    if (star.streak) {
+    const rad = (star.rad + Math.sqrt(star.rad * star.rad + e4)) / 2;
+    const u = star.rad / einstein;
+    const mag = Math.min(2.2, (u * u + 2) / (u * Math.sqrt(u * u + 4)));
+    const x = cos * rad;
+    const y = sin * rad;
+    const streak = star.streak + (mag - 1) * 14;
+    if (streak > 1.2) {
       ctx.strokeStyle = star.color;
-      ctx.lineWidth = 1;
+      ctx.lineWidth = Math.min(2, mag);
       ctx.beginPath();
       ctx.moveTo(x, y);
-      ctx.lineTo(x - sin * (star.s + star.streak), y + cos * (star.s + star.streak));
+      ctx.lineTo(x - sin * (star.s + streak), y + cos * (star.s + streak));
       ctx.stroke();
     } else {
       ctx.fillStyle = star.color;
       ctx.beginPath();
-      ctx.arc(x, y, star.r, 0, Math.PI * 2);
+      ctx.arc(x, y, star.r * Math.sqrt(mag), 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -1787,21 +1236,30 @@ function frame(now) {
     ctx.lineWidth = ring.lineWidth;
     ctx.stroke(ring.path);
   }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  runFleet(ctx, dpr, now, dt, motionDt, w, h, cx, cy, orbit);
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (fling) {
+    // Dim the disk while playing so the spark, debris and photons read clearly.
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.globalAlpha = 0.45 * fling;
+    ctx.fillStyle = tone.sky;
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalAlpha = 1;
+  }
+  const grow = holeScale;
+  ctx.setTransform(dpr * grow, 0, 0, dpr * grow, cx * dpr * (1 - grow), cy * dpr * (1 - grow));
   ctx.drawImage(front.canvas, 0, 0, w, h);
-  drawBursts(ctx, dpr, now);
+  drawGame(ctx, dpr, L, now);
+  drawHint(ctx, dpr, L, now);
+  const away = orbit + fling * Math.hypot(w, h) * 0.6;
   const center = clock * speed - Math.PI / 2;
   for (let i = 0; i < badges.length; i += 1) {
     const ang = center + offsets[i] - mid;
-    place(badges[i], cx + Math.cos(ang) * orbit, cy + Math.sin(ang) * orbit, cx, cy);
+    place(badges[i], cx + Math.cos(ang) * away, cy + Math.sin(ang) * away, cx, cy);
   }
   for (let i = 0; i < marks.length; i += 1) {
     const ang = center + Math.PI + markOffsets[i] - markMid;
-    place(marks[i], cx + Math.cos(ang) * orbit, cy + Math.sin(ang) * orbit, cx, cy);
+    place(marks[i], cx + Math.cos(ang) * away, cy + Math.sin(ang) * away, cx, cy);
   }
-  if (reduced && !fxLive()) {
+  if (reduced && !game && holeScale === 1 && fling === 0) {
     looping = false;
     return;
   }
