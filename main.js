@@ -586,6 +586,11 @@ function ring(g, x, y, r0, r1, dur, color, width) {
   if (!reduced) g.rings.push({ x, y, r0, r1, dur, color, width, t: 0 });
 }
 
+// Half the length of a rock along its orbit, in px.
+function rockHalf(d) {
+  return d.size * 1.7;
+}
+
 function makeRock(A) {
   return {
     r: A.edge + 0.08,
@@ -805,7 +810,7 @@ function stepPlay(g, dt, L, A) {
   g.nextRock -= dt;
   if (g.nextRock <= 0) {
     g.rocks.push(makeRock(A));
-    g.nextRock = Math.max(0.7, 2.6 - g.t * 0.03) * (0.6 + Math.random() * 0.8);
+    g.nextRock = Math.max(0.95, 3.4 - g.t * 0.035) * (0.6 + Math.random() * 0.8);
   }
   for (let i = g.rocks.length - 1; i >= 0; i -= 1) {
     const d = g.rocks[i];
@@ -819,9 +824,11 @@ function stepPlay(g, dt, L, A) {
       g.rocks.splice(i, 1);
       continue;
     }
-    const gap2 = (p.x - me.x) ** 2 + (p.y - me.y) ** 2;
-    // Hitbox matches the drawn rock, whose corners average 0.9 of its size.
-    if (gap2 < (d.size * 0.7 + 3) ** 2) return die(g, L, "rock");
+    // Hitbox is a capsule along the orbit, matching the drawn arc (a little forgiving).
+    const along = ((((g.theta - d.theta) % TAU) + TAU * 1.5) % TAU - Math.PI) * d.r * L.R;
+    const off = along - Math.max(-rockHalf(d), Math.min(rockHalf(d), along));
+    const gap2 = ((g.r - d.r) * L.R) ** 2 + off ** 2;
+    if (gap2 < (d.size * 0.4 + 3) ** 2) return die(g, L, "rock");
     // A close shave pays once, when the rock has passed without touching.
     if (gap2 < (d.size + 18) ** 2) d.near = true;
     else if (d.near && !d.grazed) {
@@ -909,56 +916,33 @@ function drawFlare(ctx, cx, cy, radius, theta, power) {
   ctx.globalAlpha = 1;
 }
 
-// A small dark moon: a round shadow with a crisp crescent lit by the disk, echoing the hole itself.
+// A chunk torn from the accretion disk: a thick tapered arc of its own orbit, bright at the front.
 function drawRock(ctx, d, cx, cy, R, H) {
-  const x = cx + Math.cos(d.theta) * d.r * R;
-  const y = cy + Math.sin(d.theta) * d.r * R;
-  const s = d.size;
   const heat = Math.min(1, Math.max(0, 1 - (d.r - H) / 0.45));
   const lit = mix(tone.mid, tone.inner, 0.6 + heat * 0.4);
+  const rad = d.r * R;
+  const span = (2 * rockHalf(d)) / rad;
+  const head = d.theta + span / 2;
   ctx.globalCompositeOperation = "lighter";
-  // A faint wake along its orbit.
-  const len = Math.min(0.6, (24 + heat * 50) / (d.r * R));
-  const wake = ctx.createLinearGradient(x, y, cx + Math.cos(d.theta - len) * d.r * R, cy + Math.sin(d.theta - len) * d.r * R);
-  wake.addColorStop(0, rgba(lit, 0.28 + heat * 0.3));
-  wake.addColorStop(1, rgba(lit, 0));
-  ctx.strokeStyle = wake;
-  ctx.lineWidth = s * 0.9;
-  ctx.lineCap = "round";
-  ctx.beginPath();
-  ctx.arc(cx, cy, d.r * R, d.theta - len, d.theta);
-  ctx.stroke();
-  const glow = s * (2.4 + heat * 2);
-  const halo = ctx.createRadialGradient(x, y, s * 0.8, x, y, glow);
-  halo.addColorStop(0, rgba(lit, 0.3 + 0.35 * heat));
+  const x = cx + Math.cos(head) * rad;
+  const y = cy + Math.sin(head) * rad;
+  const glow = d.size * (2 + heat * 2);
+  const halo = ctx.createRadialGradient(x, y, 0, x, y, glow);
+  halo.addColorStop(0, rgba(lit, 0.3 + 0.3 * heat));
   halo.addColorStop(1, rgba(lit, 0));
   ctx.fillStyle = halo;
   ctx.beginPath();
   ctx.arc(x, y, glow, 0, TAU);
   ctx.fill();
+  ctx.lineCap = "butt";
+  for (let k = 0; k < 6; k += 1) {
+    ctx.strokeStyle = rgba(k ? lit : mix(lit, "255, 255, 255", 0.5), (0.95 - k * 0.15) * (0.75 + 0.25 * heat));
+    ctx.lineWidth = d.size * (1 - k * 0.14);
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, head - ((k + 1) * span) / 6, head - (k * span) / 6);
+    ctx.stroke();
+  }
   ctx.globalCompositeOperation = "source-over";
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(d.theta);
-  // Tides squeeze it along the orbit radius near the horizon.
-  ctx.scale(1 + heat * 0.35, 1 - heat * 0.15);
-  ctx.fillStyle = tone.sky;
-  ctx.beginPath();
-  ctx.arc(0, 0, s, 0, TAU);
-  ctx.fill();
-  ctx.strokeStyle = rgba(lit, 0.6);
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
-  // The hole is toward -x: the crescent faces it and fattens as it falls in.
-  const face = ctx.createLinearGradient(-s, 0, s * 0.3, 0);
-  face.addColorStop(0, rgba(mix(lit, "255, 255, 255", 0.45), 1));
-  face.addColorStop(1, rgba(lit, 0.75));
-  ctx.fillStyle = face;
-  ctx.beginPath();
-  ctx.arc(0, 0, s, Math.PI / 2, (Math.PI * 3) / 2);
-  ctx.ellipse(0, 0, s * (0.15 - heat * 0.15) + 0.01, s, 0, (Math.PI * 3) / 2, Math.PI / 2, false);
-  ctx.fill();
-  ctx.restore();
 }
 
 // A clean orb of light with a slow breathing ring, easy to spot from across the disk.
